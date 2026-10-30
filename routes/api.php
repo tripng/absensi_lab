@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\DataApiController;
 use App\Http\Controllers\Api\LogAksesController;
 use Illuminate\Support\Facades\Route;
 
@@ -12,4 +13,22 @@ Route::middleware('api')->group(function () {
     Route::middleware('auth:sanctum')->group(function () {
         Route::post('/log-akses/batch', [LogAksesController::class, 'storeBatch']);
     });
+});
+
+Route::middleware(['api', 'auth:sanctum'])->prefix('data')->group(function () {
+    Route::get('/lokasi', [DataApiController::class, 'lokasi']);
+    Route::get('/labkom', [DataApiController::class, 'labkom']);
+    Route::get('/pengguna', [DataApiController::class, 'pengguna']);
+    Route::get('/kelas', [DataApiController::class, 'kelas']);
+    Route::get('/guru', [DataApiController::class, 'guru']);
+    Route::get('/siswa', [DataApiController::class, 'siswa']);
+    Route::get('/rfid-card', [DataApiController::class, 'rfidCard']);
+    Route::get('/log-akses', [DataApiController::class, 'logAkses']);
+    Route::get('/mapel', [DataApiController::class, 'mapel']);
+    Route::get('/ruang-ajaran', [DataApiController::class, 'ruangAjaran']);
+    Route::get('/jadwal-ajaran', [DataApiController::class, 'jadwalAjaran']);
+    Route::get('/jadwal-pinjaman', [DataApiController::class, 'jadwalPinjaman']);
+    Route::get('/academic-years', [DataApiController::class, 'academicYears']);
+    Route::get('/student-enrollments', [DataApiController::class, 'enrollments']);
+    Route::get('/v-scan-lookup', [DataApiController::class, 'vScanLookup']);
 });
