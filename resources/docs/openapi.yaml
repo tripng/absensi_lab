@@ -16,6 +16,8 @@ servers:
 tags:
   - name: Log Akses
     description: Endpoint penerimaan log akses RFID
+  - name: Master Data
+    description: Endpoint baca data master (read-only)
 paths:
   /api/log-akses/health:
     get:
@@ -115,6 +117,318 @@ paths:
                 errors:
                   data:
                     - The data field is required.
+  /api/data/lokasi:
+    get:
+      tags:
+        - Master Data
+      summary: Daftar lokasi
+      operationId: dataLokasiIndex
+      security:
+        - sanctum: []
+      responses:
+        '200':
+          description: Daftar lokasi beserta relasi labkom.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Lokasi'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /api/data/labkom:
+    get:
+      tags:
+        - Master Data
+      summary: Daftar labkom
+      operationId: dataLabkomIndex
+      security:
+        - sanctum: []
+      responses:
+        '200':
+          description: Daftar labkom beserta relasi lokasi dan ruang ajaran.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Labkom'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /api/data/pengguna:
+    get:
+      tags:
+        - Master Data
+      summary: Daftar pengguna
+      operationId: dataPenggunaIndex
+      security:
+        - sanctum: []
+      responses:
+        '200':
+          description: Daftar pengguna beserta relasi guru dan siswa.kelas.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Pengguna'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /api/data/kelas:
+    get:
+      tags:
+        - Master Data
+      summary: Daftar kelas
+      operationId: dataKelasIndex
+      security:
+        - sanctum: []
+      responses:
+        '200':
+          description: Daftar kelas diurutkan berdasarkan nama, beserta relasi siswa, jadwal ajaran, dan jadwal pinjaman.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Kelas'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /api/data/guru:
+    get:
+      tags:
+        - Master Data
+      summary: Daftar guru
+      operationId: dataGuruIndex
+      security:
+        - sanctum: []
+      responses:
+        '200':
+          description: Daftar guru beserta relasi pengguna, mapel, dan jadwal ajaran.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Guru'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /api/data/siswa:
+    get:
+      tags:
+        - Master Data
+      summary: Daftar siswa
+      operationId: dataSiswaIndex
+      security:
+        - sanctum: []
+      responses:
+        '200':
+          description: Daftar siswa beserta relasi pengguna dan kelas.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Siswa'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /api/data/rfid-card:
+    get:
+      tags:
+        - Master Data
+      summary: Daftar kartu RFID
+      operationId: dataRfidCardIndex
+      security:
+        - sanctum: []
+      responses:
+        '200':
+          description: Daftar kartu RFID beserta relasi pengguna.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/RfidCard'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /api/data/mapel:
+    get:
+      tags:
+        - Master Data
+      summary: Daftar mata pelajaran
+      operationId: dataMapelIndex
+      security:
+        - sanctum: []
+      responses:
+        '200':
+          description: Daftar mata pelajaran beserta relasi guru.pengguna, jadwal ajaran, dan jadwal pinjaman.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Mapel'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /api/data/ruang-ajaran:
+    get:
+      tags:
+        - Master Data
+      summary: Daftar ruang ajaran
+      operationId: dataRuangAjaranIndex
+      security:
+        - sanctum: []
+      responses:
+        '200':
+          description: Daftar ruang ajaran beserta relasi labkom.lokasi, jadwal ajaran, dan jadwal pinjaman.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/RuangAjaran'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /api/data/jadwal-ajaran:
+    get:
+      tags:
+        - Master Data
+      summary: Daftar jadwal ajaran
+      operationId: dataJadwalAjaranIndex
+      security:
+        - sanctum: []
+      responses:
+        '200':
+          description: Daftar jadwal ajaran beserta relasi mapel, ruang ajaran, kelas, dan guru.pengguna.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/JadwalAjaran'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /api/data/jadwal-pinjaman:
+    get:
+      tags:
+        - Master Data
+      summary: Daftar jadwal pinjaman
+      operationId: dataJadwalPinjamanIndex
+      security:
+        - sanctum: []
+      responses:
+        '200':
+          description: Daftar jadwal pinjaman beserta relasi mapel, peminjam (id, name, email), ruang ajaran, dan kelas.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/JadwalPinjaman'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /api/data/academic-years:
+    get:
+      tags:
+        - Master Data
+      summary: Daftar tahun ajaran
+      operationId: dataAcademicYearsIndex
+      security:
+        - sanctum: []
+      responses:
+        '200':
+          description: Daftar tahun ajaran beserta relasi student enrollments.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/AcademicYear'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+  /api/data/student-enrollments:
+    get:
+      tags:
+        - Master Data
+      summary: Daftar pendaftaran siswa
+      operationId: dataStudentEnrollmentsIndex
+      security:
+        - sanctum: []
+      responses:
+        '200':
+          description: Daftar student enrollment beserta relasi siswa.pengguna, kelas, dan academic year.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/DataEnvelope'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/StudentEnrollment'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
 components:
   securitySchemes:
     sanctum:
@@ -124,6 +438,15 @@ components:
       description: |
         Personal access token Sanctum. Kirim sebagai
         `Authorization: Bearer <token>`.
+  responses:
+    Unauthenticated:
+      description: Token tidak ada atau tidak valid.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            message: Unauthenticated.
   schemas:
     LogAksesItem:
       type: object
@@ -205,3 +528,656 @@ components:
             type: array
             items:
               type: string
+    DataEnvelope:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: array
+          description: Daftar record.
+          items:
+            type: object
+    LokasiRef:
+      type: object
+      required:
+        - id
+        - nama_lokasi
+        - jenis
+      properties:
+        id:
+          type: integer
+          format: int64
+        nama_lokasi:
+          type: string
+        jenis:
+          type: string
+          enum:
+            - gerbang
+            - lab
+            - kelas
+            - lainnya
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+    LabkomRef:
+      type: object
+      required:
+        - id
+        - total_komputer
+        - jumlah_baris
+      properties:
+        id:
+          type: integer
+          format: int64
+        lokasi_id:
+          type: integer
+          format: int64
+          nullable: true
+        total_komputer:
+          type: integer
+        jumlah_baris:
+          type: integer
+        jumlah_kolom:
+          type: integer
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+    PenggunaRef:
+      type: object
+      required:
+        - id
+        - tipe
+        - nama
+        - status_aktif
+      properties:
+        id:
+          type: integer
+          format: int64
+        tipe:
+          type: string
+          enum:
+            - siswa
+            - guru
+        nama:
+          type: string
+        foto_path:
+          type: string
+          nullable: true
+        status_aktif:
+          type: string
+          enum:
+            - aktif
+            - nonaktif
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    KelasRef:
+      type: object
+      required:
+        - id
+        - nama_kelas
+      properties:
+        id:
+          type: integer
+          format: int64
+        nama_kelas:
+          type: string
+        tingkat:
+          type: string
+          nullable: true
+        tahun_ajaran:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    GuruRef:
+      type: object
+      required:
+        - id
+        - nip
+      properties:
+        id:
+          type: integer
+          format: int64
+        nip:
+          type: string
+        jabatan:
+          type: string
+          nullable: true
+    SiswaRef:
+      type: object
+      required:
+        - id
+        - nisn
+        - tahun_masuk
+      properties:
+        id:
+          type: integer
+          format: int64
+        nisn:
+          type: string
+        tahun_masuk:
+          type: integer
+        kelas_id:
+          type: integer
+          format: int64
+          nullable: true
+    RfidCardRef:
+      type: object
+      required:
+        - id
+        - uid
+        - pengguna_id
+        - status
+      properties:
+        id:
+          type: integer
+          format: int64
+        uid:
+          type: string
+        pengguna_id:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum:
+            - aktif
+            - hilang
+            - nonaktif
+        tanggal_terdaftar:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+    MapelRef:
+      type: object
+      required:
+        - id
+        - kode_mapel
+        - nama_mapel
+        - kelompok
+      properties:
+        id:
+          type: integer
+          format: int64
+        kode_mapel:
+          type: string
+        nama_mapel:
+          type: string
+        kelompok:
+          type: string
+          enum:
+            - wajib
+            - pilihan
+            - praktik
+        guru_id:
+          type: integer
+          format: int64
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    RuangAjaranRef:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          type: integer
+          format: int64
+        labkom_id:
+          type: integer
+          format: int64
+          nullable: true
+        nama_ruangan:
+          type: string
+          nullable: true
+        kapasitas:
+          type: integer
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    JadwalAjaranRef:
+      type: object
+      required:
+        - id
+        - hari
+        - kelas_id
+      properties:
+        id:
+          type: integer
+          format: int64
+        hari:
+          type: string
+          enum:
+            - senin
+            - selasa
+            - rabu
+            - kamis
+            - jumat
+            - sabtu
+            - minggu
+        jam_mulai:
+          type: string
+          nullable: true
+          description: 'Format H:i, contoh 08:00.'
+        jam_selesai:
+          type: string
+          nullable: true
+          description: 'Format H:i, contoh 09:00.'
+        mapel_id:
+          type: integer
+          format: int64
+          nullable: true
+        ruang_ajaran_id:
+          type: integer
+          format: int64
+          nullable: true
+        kelas_id:
+          type: integer
+          format: int64
+        guru_id:
+          type: integer
+          format: int64
+          nullable: true
+        jumlah_siswa:
+          type: integer
+          nullable: true
+        no_telepon:
+          type: string
+          nullable: true
+        keterangan:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    JadwalPinjamanRef:
+      type: object
+      required:
+        - id
+        - peminjam_user_id
+        - ruang_ajaran_id
+        - tanggal
+        - jam_mulai
+        - jam_selesai
+      properties:
+        id:
+          type: integer
+          format: int64
+        mapel_id:
+          type: integer
+          format: int64
+          nullable: true
+        peminjam_user_id:
+          type: integer
+          format: int64
+        ruang_ajaran_id:
+          type: integer
+          format: int64
+        kelas_id:
+          type: integer
+          format: int64
+          nullable: true
+        tanggal:
+          type: string
+          format: date-time
+        jam_mulai:
+          type: string
+          description: 'Format H:i, contoh 09:00.'
+        jam_selesai:
+          type: string
+          description: 'Format H:i, contoh 10:00.'
+        keterangan:
+          type: string
+          nullable: true
+        jumlah_siswa:
+          type: integer
+          nullable: true
+        no_telepon:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    AcademicYearRef:
+      type: object
+      required:
+        - id
+        - name
+        - start_date
+        - end_date
+        - is_active
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        start_date:
+          type: string
+          format: date-time
+        end_date:
+          type: string
+          format: date-time
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    StudentEnrollmentRef:
+      type: object
+      required:
+        - id
+        - student_id
+        - class_id
+        - academic_year_id
+        - status
+      properties:
+        id:
+          type: integer
+          format: int64
+        student_id:
+          type: integer
+          format: int64
+        class_id:
+          type: integer
+          format: int64
+        academic_year_id:
+          type: integer
+          format: int64
+        status:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    UserRef:
+      type: object
+      required:
+        - id
+        - name
+        - email
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+    SiswaPengguna:
+      allOf:
+        - $ref: '#/components/schemas/SiswaRef'
+        - type: object
+          properties:
+            pengguna:
+              allOf:
+                - $ref: '#/components/schemas/PenggunaRef'
+              nullable: true
+    SiswaKelas:
+      allOf:
+        - $ref: '#/components/schemas/SiswaRef'
+        - type: object
+          properties:
+            kelas:
+              allOf:
+                - $ref: '#/components/schemas/KelasRef'
+              nullable: true
+    GuruPengguna:
+      allOf:
+        - $ref: '#/components/schemas/GuruRef'
+        - type: object
+          properties:
+            pengguna:
+              allOf:
+                - $ref: '#/components/schemas/PenggunaRef'
+              nullable: true
+    LabkomLokasi:
+      allOf:
+        - $ref: '#/components/schemas/LabkomRef'
+        - type: object
+          properties:
+            lokasi:
+              allOf:
+                - $ref: '#/components/schemas/LokasiRef'
+              nullable: true
+    Lokasi:
+      allOf:
+        - $ref: '#/components/schemas/LokasiRef'
+        - type: object
+          properties:
+            labkom:
+              allOf:
+                - $ref: '#/components/schemas/LabkomRef'
+              nullable: true
+    Labkom:
+      allOf:
+        - $ref: '#/components/schemas/LabkomRef'
+        - type: object
+          properties:
+            lokasi:
+              allOf:
+                - $ref: '#/components/schemas/LokasiRef'
+              nullable: true
+            ruang_ajaran:
+              allOf:
+                - $ref: '#/components/schemas/RuangAjaranRef'
+              nullable: true
+    Pengguna:
+      allOf:
+        - $ref: '#/components/schemas/PenggunaRef'
+        - type: object
+          properties:
+            guru:
+              allOf:
+                - $ref: '#/components/schemas/GuruRef'
+              nullable: true
+            siswa:
+              allOf:
+                - $ref: '#/components/schemas/SiswaKelas'
+              nullable: true
+    Kelas:
+      allOf:
+        - $ref: '#/components/schemas/KelasRef'
+        - type: object
+          properties:
+            siswa:
+              type: array
+              items:
+                $ref: '#/components/schemas/SiswaPengguna'
+            jadwal_ajaran:
+              type: array
+              items:
+                $ref: '#/components/schemas/JadwalAjaranRef'
+            jadwal_pinjaman:
+              type: array
+              items:
+                $ref: '#/components/schemas/JadwalPinjamanRef'
+    Guru:
+      allOf:
+        - $ref: '#/components/schemas/GuruRef'
+        - type: object
+          properties:
+            pengguna:
+              allOf:
+                - $ref: '#/components/schemas/PenggunaRef'
+              nullable: true
+            mapel:
+              type: array
+              items:
+                $ref: '#/components/schemas/MapelRef'
+            jadwal_ajaran:
+              type: array
+              items:
+                $ref: '#/components/schemas/JadwalAjaranRef'
+    Siswa:
+      allOf:
+        - $ref: '#/components/schemas/SiswaRef'
+        - type: object
+          properties:
+            pengguna:
+              allOf:
+                - $ref: '#/components/schemas/PenggunaRef'
+              nullable: true
+            kelas:
+              allOf:
+                - $ref: '#/components/schemas/KelasRef'
+              nullable: true
+    RfidCard:
+      allOf:
+        - $ref: '#/components/schemas/RfidCardRef'
+        - type: object
+          properties:
+            pengguna:
+              allOf:
+                - $ref: '#/components/schemas/PenggunaRef'
+              nullable: true
+    Mapel:
+      allOf:
+        - $ref: '#/components/schemas/MapelRef'
+        - type: object
+          properties:
+            guru:
+              allOf:
+                - $ref: '#/components/schemas/GuruPengguna'
+              nullable: true
+            jadwal_ajaran:
+              type: array
+              items:
+                $ref: '#/components/schemas/JadwalAjaranRef'
+            jadwal_pinjaman:
+              type: array
+              items:
+                $ref: '#/components/schemas/JadwalPinjamanRef'
+    RuangAjaran:
+      allOf:
+        - $ref: '#/components/schemas/RuangAjaranRef'
+        - type: object
+          properties:
+            labkom:
+              allOf:
+                - $ref: '#/components/schemas/LabkomLokasi'
+              nullable: true
+            jadwal_ajaran:
+              type: array
+              items:
+                $ref: '#/components/schemas/JadwalAjaranRef'
+            jadwal_pinjaman:
+              type: array
+              items:
+                $ref: '#/components/schemas/JadwalPinjamanRef'
+    JadwalAjaran:
+      allOf:
+        - $ref: '#/components/schemas/JadwalAjaranRef'
+        - type: object
+          properties:
+            mapel:
+              allOf:
+                - $ref: '#/components/schemas/MapelRef'
+              nullable: true
+            ruang_ajaran:
+              allOf:
+                - $ref: '#/components/schemas/RuangAjaranRef'
+              nullable: true
+            kelas:
+              allOf:
+                - $ref: '#/components/schemas/KelasRef'
+              nullable: true
+            guru:
+              allOf:
+                - $ref: '#/components/schemas/GuruPengguna'
+              nullable: true
+    JadwalPinjaman:
+      allOf:
+        - $ref: '#/components/schemas/JadwalPinjamanRef'
+        - type: object
+          properties:
+            mapel:
+              allOf:
+                - $ref: '#/components/schemas/MapelRef'
+              nullable: true
+            peminjam:
+              $ref: '#/components/schemas/UserRef'
+            ruang_ajaran:
+              allOf:
+                - $ref: '#/components/schemas/RuangAjaranRef'
+              nullable: true
+            kelas:
+              allOf:
+                - $ref: '#/components/schemas/KelasRef'
+              nullable: true
+    AcademicYear:
+      allOf:
+        - $ref: '#/components/schemas/AcademicYearRef'
+        - type: object
+          properties:
+            student_enrollments:
+              type: array
+              items:
+                $ref: '#/components/schemas/StudentEnrollmentRef'
+    StudentEnrollment:
+      allOf:
+        - $ref: '#/components/schemas/StudentEnrollmentRef'
+        - type: object
+          properties:
+            siswa:
+              allOf:
+                - $ref: '#/components/schemas/SiswaPengguna'
+              nullable: true
+            kelas:
+              allOf:
+                - $ref: '#/components/schemas/KelasRef'
+              nullable: true
+            academic_year:
+              allOf:
+                - $ref: '#/components/schemas/AcademicYearRef'
+              nullable: true
