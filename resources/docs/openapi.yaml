@@ -51,6 +51,10 @@ paths:
                   service:
                     type: string
                     example: absensi_lab-log-akses-api
+              example:
+                status: ok
+                timestamp: '2026-10-22T11:47:00+07:00'
+                service: absensi_lab-log-akses-api
   /api/log-akses/batch:
     post:
       tags:
@@ -124,6 +128,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar lokasi
+      description: Mengembalikan maksimal 500 lokasi, diurutkan berdasarkan `id`. Relasi `labkom` disertakan bila ada.
       operationId: dataLokasiIndex
       security:
         - sanctum: []
@@ -141,6 +146,19 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Lokasi'
+              example:
+                data:
+                  - id: 2
+                    nama_lokasi: Labkom 1
+                    jenis: lab
+                    created_at: '2026-10-22T04:00:00.000000Z'
+                    labkom:
+                      id: 1
+                      lokasi_id: 2
+                      total_komputer: 32
+                      jumlah_baris: 8
+                      jumlah_kolom: 4
+                      created_at: '2026-10-22T04:00:00.000000Z'
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/labkom:
@@ -148,6 +166,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar labkom
+      description: Mengembalikan maksimal 500 labkom, diurutkan berdasarkan `id`, beserta relasi `lokasi` dan `ruang_ajaran`.
       operationId: dataLabkomIndex
       security:
         - sanctum: []
@@ -165,6 +184,26 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Labkom'
+              example:
+                data:
+                  - id: 1
+                    lokasi_id: 2
+                    total_komputer: 32
+                    jumlah_baris: 8
+                    jumlah_kolom: 4
+                    created_at: '2026-10-22T04:00:00.000000Z'
+                    lokasi:
+                      id: 2
+                      nama_lokasi: Labkom 1
+                      jenis: lab
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                    ruang_ajaran:
+                      id: 1
+                      labkom_id: 1
+                      nama_ruangan: Labkom 1
+                      kapasitas: 32
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/pengguna:
@@ -172,6 +211,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar pengguna
+      description: Mengembalikan maksimal 500 pengguna, diurutkan berdasarkan `id`, beserta relasi `guru` dan `siswa.kelas`.
       operationId: dataPenggunaIndex
       security:
         - sanctum: []
@@ -189,6 +229,20 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Pengguna'
+              example:
+                data:
+                  - id: 1
+                    tipe: guru
+                    nama: Rina Sari, S.Kom.
+                    foto_path: null
+                    status_aktif: aktif
+                    created_at: '2026-10-22T04:00:00.000000Z'
+                    updated_at: '2026-10-30T02:15:00.000000Z'
+                    guru:
+                      id: 1
+                      nip: '198001012005011001'
+                      jabatan: Kepala Lab
+                    siswa: null
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/kelas:
@@ -196,6 +250,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar kelas
+      description: Mengembalikan maksimal 500 kelas, diurutkan berdasarkan `nama_kelas`, beserta relasi `siswa.pengguna`, `jadwal_ajaran`, dan `jadwal_pinjaman`.
       operationId: dataKelasIndex
       security:
         - sanctum: []
@@ -213,6 +268,29 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Kelas'
+              example:
+                data:
+                  - id: 1
+                    nama_kelas: X.1
+                    tingkat: X
+                    tahun_ajaran: 2026/2027
+                    created_at: '2026-10-22T04:00:00.000000Z'
+                    updated_at: '2026-10-30T02:15:00.000000Z'
+                    siswa:
+                      - id: 7
+                        nisn: '0067654321'
+                        tahun_masuk: 2026
+                        kelas_id: 1
+                        pengguna:
+                          id: 7
+                          tipe: siswa
+                          nama: Siti Nurhaliza
+                          foto_path: null
+                          status_aktif: aktif
+                          created_at: '2026-10-22T04:00:00.000000Z'
+                          updated_at: '2026-10-30T02:15:00.000000Z'
+                    jadwal_ajaran: []
+                    jadwal_pinjaman: []
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/guru:
@@ -220,6 +298,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar guru
+      description: Mengembalikan maksimal 500 guru, diurutkan berdasarkan `id`, beserta relasi `pengguna`, `mapel`, dan `jadwal_ajaran`.
       operationId: dataGuruIndex
       security:
         - sanctum: []
@@ -237,6 +316,28 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Guru'
+              example:
+                data:
+                  - id: 1
+                    nip: '198001012005011001'
+                    jabatan: Kepala Lab
+                    pengguna:
+                      id: 1
+                      tipe: guru
+                      nama: Rina Sari, S.Kom.
+                      foto_path: null
+                      status_aktif: aktif
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
+                    mapel:
+                      - id: 1
+                        kode_mapel: PDP
+                        nama_mapel: Pemrograman Dasar
+                        kelompok: praktik
+                        guru_id: 1
+                        created_at: '2026-10-22T04:00:00.000000Z'
+                        updated_at: '2026-10-30T02:15:00.000000Z'
+                    jadwal_ajaran: []
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/siswa:
@@ -244,6 +345,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar siswa
+      description: Mengembalikan maksimal 500 siswa, diurutkan berdasarkan `id`, beserta relasi `pengguna` dan `kelas`.
       operationId: dataSiswaIndex
       security:
         - sanctum: []
@@ -261,6 +363,27 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Siswa'
+              example:
+                data:
+                  - id: 7
+                    nisn: '0067654321'
+                    tahun_masuk: 2026
+                    kelas_id: 1
+                    pengguna:
+                      id: 7
+                      tipe: siswa
+                      nama: Siti Nurhaliza
+                      foto_path: null
+                      status_aktif: aktif
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
+                    kelas:
+                      id: 1
+                      nama_kelas: X.1
+                      tingkat: X
+                      tahun_ajaran: 2026/2027
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/rfid-card:
@@ -268,6 +391,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar kartu RFID
+      description: Mengembalikan maksimal 500 kartu RFID, diurutkan berdasarkan `id`, beserta relasi `pengguna`.
       operationId: dataRfidCardIndex
       security:
         - sanctum: []
@@ -285,6 +409,22 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/RfidCard'
+              example:
+                data:
+                  - id: 1
+                    uid: DEV-RFID-0001
+                    pengguna_id: 1
+                    status: aktif
+                    tanggal_terdaftar: null
+                    created_at: '2026-10-22T04:00:00.000000Z'
+                    pengguna:
+                      id: 1
+                      tipe: guru
+                      nama: Rina Sari, S.Kom.
+                      foto_path: null
+                      status_aktif: aktif
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/mapel:
@@ -292,6 +432,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar mata pelajaran
+      description: Mengembalikan maksimal 500 mata pelajaran, diurutkan berdasarkan `id`, beserta relasi `guru.pengguna`, `jadwal_ajaran`, dan `jadwal_pinjaman`.
       operationId: dataMapelIndex
       security:
         - sanctum: []
@@ -309,6 +450,29 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/Mapel'
+              example:
+                data:
+                  - id: 1
+                    kode_mapel: PDP
+                    nama_mapel: Pemrograman Dasar
+                    kelompok: praktik
+                    guru_id: 1
+                    created_at: '2026-10-22T04:00:00.000000Z'
+                    updated_at: '2026-10-30T02:15:00.000000Z'
+                    guru:
+                      id: 1
+                      nip: '198001012005011001'
+                      jabatan: Kepala Lab
+                      pengguna:
+                        id: 1
+                        tipe: guru
+                        nama: Rina Sari, S.Kom.
+                        foto_path: null
+                        status_aktif: aktif
+                        created_at: '2026-10-22T04:00:00.000000Z'
+                        updated_at: '2026-10-30T02:15:00.000000Z'
+                    jadwal_ajaran: []
+                    jadwal_pinjaman: []
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/ruang-ajaran:
@@ -316,6 +480,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar ruang ajaran
+      description: Mengembalikan maksimal 500 ruang ajaran, diurutkan berdasarkan `id`, beserta relasi `labkom.lokasi`, `jadwal_ajaran`, dan `jadwal_pinjaman`.
       operationId: dataRuangAjaranIndex
       security:
         - sanctum: []
@@ -333,6 +498,28 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/RuangAjaran'
+              example:
+                data:
+                  - id: 1
+                    labkom_id: 1
+                    nama_ruangan: Labkom 1
+                    kapasitas: 32
+                    created_at: '2026-10-22T04:00:00.000000Z'
+                    updated_at: '2026-10-30T02:15:00.000000Z'
+                    labkom:
+                      id: 1
+                      lokasi_id: 2
+                      total_komputer: 32
+                      jumlah_baris: 8
+                      jumlah_kolom: 4
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      lokasi:
+                        id: 2
+                        nama_lokasi: Labkom 1
+                        jenis: lab
+                        created_at: '2026-10-22T04:00:00.000000Z'
+                    jadwal_ajaran: []
+                    jadwal_pinjaman: []
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/jadwal-ajaran:
@@ -340,6 +527,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar jadwal ajaran
+      description: Mengembalikan maksimal 500 jadwal ajaran, diurutkan berdasarkan `id`, beserta relasi `mapel`, `ruang_ajaran`, `kelas`, dan `guru.pengguna`.
       operationId: dataJadwalAjaranIndex
       security:
         - sanctum: []
@@ -357,6 +545,55 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/JadwalAjaran'
+              example:
+                data:
+                  - id: 1
+                    hari: senin
+                    jam_mulai: '08:00'
+                    jam_selesai: '09:00'
+                    mapel_id: 1
+                    ruang_ajaran_id: 1
+                    kelas_id: 1
+                    guru_id: 1
+                    jumlah_siswa: 32
+                    no_telepon: '081234567890'
+                    keterangan: Praktikum pemrograman dasar
+                    created_at: '2026-10-22T04:00:00.000000Z'
+                    updated_at: '2026-10-30T02:15:00.000000Z'
+                    mapel:
+                      id: 1
+                      kode_mapel: PDP
+                      nama_mapel: Pemrograman Dasar
+                      kelompok: praktik
+                      guru_id: 1
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
+                    ruang_ajaran:
+                      id: 1
+                      labkom_id: 1
+                      nama_ruangan: Labkom 1
+                      kapasitas: 32
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
+                    kelas:
+                      id: 1
+                      nama_kelas: X.1
+                      tingkat: X
+                      tahun_ajaran: 2026/2027
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
+                    guru:
+                      id: 1
+                      nip: '198001012005011001'
+                      jabatan: Kepala Lab
+                      pengguna:
+                        id: 1
+                        tipe: guru
+                        nama: Rina Sari, S.Kom.
+                        foto_path: null
+                        status_aktif: aktif
+                        created_at: '2026-10-22T04:00:00.000000Z'
+                        updated_at: '2026-10-30T02:15:00.000000Z'
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/jadwal-pinjaman:
@@ -364,6 +601,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar jadwal pinjaman
+      description: Mengembalikan maksimal 500 jadwal pinjaman, diurutkan berdasarkan `id`, beserta relasi `mapel`, `ruang_ajaran`, dan `kelas`. Relasi `peminjam` hanya memuat `id`, `name`, dan `email`; password dan remember_token tidak pernah diekspos.
       operationId: dataJadwalPinjamanIndex
       security:
         - sanctum: []
@@ -381,6 +619,47 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/JadwalPinjaman'
+              example:
+                data:
+                  - id: 1
+                    mapel_id: 1
+                    peminjam_user_id: 1
+                    ruang_ajaran_id: 1
+                    kelas_id: 1
+                    tanggal: '2026-10-28T00:00:00.000000Z'
+                    jam_mulai: '09:00'
+                    jam_selesai: '10:00'
+                    keterangan: Praktikum tambahan
+                    jumlah_siswa: 30
+                    no_telepon: '081234567890'
+                    created_at: '2026-10-22T04:00:00.000000Z'
+                    updated_at: '2026-10-30T02:15:00.000000Z'
+                    mapel:
+                      id: 1
+                      kode_mapel: PDP
+                      nama_mapel: Pemrograman Dasar
+                      kelompok: praktik
+                      guru_id: 1
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
+                    peminjam:
+                      id: 1
+                      name: Admin Absensi
+                      email: admin@absensi.com
+                    ruang_ajaran:
+                      id: 1
+                      labkom_id: 1
+                      nama_ruangan: Labkom 1
+                      kapasitas: 32
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
+                    kelas:
+                      id: 1
+                      nama_kelas: X.1
+                      tingkat: X
+                      tahun_ajaran: 2026/2027
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/academic-years:
@@ -388,6 +667,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar tahun ajaran
+      description: Mengembalikan maksimal 500 tahun ajaran, diurutkan berdasarkan `id`, beserta relasi `student_enrollments`.
       operationId: dataAcademicYearsIndex
       security:
         - sanctum: []
@@ -405,6 +685,23 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/AcademicYear'
+              example:
+                data:
+                  - id: 1
+                    name: 2026/2027
+                    start_date: '2026-07-01T00:00:00.000000Z'
+                    end_date: '2027-06-30T00:00:00.000000Z'
+                    is_active: true
+                    created_at: '2026-10-22T04:00:00.000000Z'
+                    updated_at: '2026-10-30T02:15:00.000000Z'
+                    student_enrollments:
+                      - id: 1
+                        student_id: 6
+                        class_id: 1
+                        academic_year_id: 1
+                        status: promoted
+                        created_at: '2026-10-22T04:00:00.000000Z'
+                        updated_at: '2026-10-30T02:15:00.000000Z'
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/student-enrollments:
@@ -412,6 +709,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar pendaftaran siswa
+      description: Mengembalikan maksimal 500 student enrollment, diurutkan berdasarkan `id`, beserta relasi `siswa.pengguna`, `kelas`, dan `academic_year`.
       operationId: dataStudentEnrollmentsIndex
       security:
         - sanctum: []
@@ -429,6 +727,43 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/StudentEnrollment'
+              example:
+                data:
+                  - id: 1
+                    student_id: 6
+                    class_id: 1
+                    academic_year_id: 1
+                    status: promoted
+                    created_at: '2026-10-22T04:00:00.000000Z'
+                    updated_at: '2026-10-30T02:15:00.000000Z'
+                    siswa:
+                      id: 6
+                      nisn: '0061234567'
+                      tahun_masuk: 2026
+                      kelas_id: 16
+                      pengguna:
+                        id: 6
+                        tipe: siswa
+                        nama: Ahmad Fauzi
+                        foto_path: null
+                        status_aktif: aktif
+                        created_at: '2026-10-22T04:00:00.000000Z'
+                        updated_at: '2026-10-30T02:15:00.000000Z'
+                    kelas:
+                      id: 1
+                      nama_kelas: X.1
+                      tingkat: X
+                      tahun_ajaran: 2026/2027
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
+                    academic_year:
+                      id: 1
+                      name: 2026/2027
+                      start_date: '2026-07-01T00:00:00.000000Z'
+                      end_date: '2027-06-30T00:00:00.000000Z'
+                      is_active: true
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/log-akses:
@@ -436,6 +771,7 @@ paths:
       tags:
         - Log Akses
       summary: Daftar log akses terpaginasi
+      description: Mengembalikan log akses terbaru (urut `id` menurun) dengan paginasi. `page` default 1 dan `per_page` default 50 (maksimal 500). Setiap record menyertakan relasi `rfid_card.pengguna` dan `lokasi`.
       operationId: dataLogAksesIndex
       security:
         - sanctum: []
@@ -464,6 +800,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LogAksesEnvelope'
+              example:
+                data:
+                  - id: 1
+                    rfid_id: 1
+                    lokasi_id: 1
+                    jenis: masuk
+                    waktu_scan: '1761696000'
+                    status: berhasil
+                    keterangan: null
+                    status_sync: 0
+                    rfid_card:
+                      id: 1
+                      uid: DEV-RFID-0001
+                      pengguna_id: 1
+                      status: aktif
+                      tanggal_terdaftar: null
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      pengguna:
+                        id: 1
+                        tipe: guru
+                        nama: Rina Sari, S.Kom.
+                        foto_path: null
+                        status_aktif: aktif
+                        created_at: '2026-10-22T04:00:00.000000Z'
+                        updated_at: '2026-10-30T02:15:00.000000Z'
+                    lokasi:
+                      id: 1
+                      nama_lokasi: Gerbang Utama
+                      jenis: gerbang
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                meta:
+                  current_page: 1
+                  per_page: 50
+                  total: 1
+                  last_page: 1
+                  from: 1
+                  to: 1
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/v-scan-lookup:
@@ -471,6 +844,7 @@ paths:
       tags:
         - Lookup
       summary: Lookup pemindaian RFID
+      description: Mengembalikan maksimal 500 baris view `v_scan_lookup`, diurutkan berdasarkan `pengguna_id`, berisi gabungan data pengguna, siswa, guru, dan kartu RFID.
       operationId: dataVScanLookupIndex
       security:
         - sanctum: []
@@ -488,6 +862,36 @@ paths:
                         type: array
                         items:
                           $ref: '#/components/schemas/VScanLookupItem'
+              example:
+                data:
+                  - pengguna_id: 1
+                    tipe: guru
+                    nama: Rina Sari, S.Kom.
+                    foto_path: null
+                    status_aktif: aktif
+                    kelas_id: null
+                    nama_kelas: null
+                    tingkat: null
+                    siswa_id: null
+                    nisn: null
+                    guru_id: 1
+                    nip: '198001012005011001'
+                    jabatan: Kepala Lab
+                    uid: DEV-RFID-0001
+                  - pengguna_id: 7
+                    tipe: siswa
+                    nama: Siti Nurhaliza
+                    foto_path: null
+                    status_aktif: aktif
+                    kelas_id: 1
+                    nama_kelas: X.1
+                    tingkat: X
+                    siswa_id: 7
+                    nisn: '0067654321'
+                    guru_id: null
+                    nip: null
+                    jabatan: null
+                    uid: null
         '401':
           $ref: '#/components/responses/Unauthenticated'
 components:
