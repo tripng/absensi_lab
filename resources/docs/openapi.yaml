@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: absensi_lab Log Akses API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     API untuk aplikasi scan eksternal yang mengirim data log akses RFID
     ke absensi_lab.
