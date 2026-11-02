@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AbsensiController;
 use App\Http\Controllers\DataController;
+use App\Http\Controllers\DocsController;
 use App\Http\Controllers\ManagementClassController;
 use App\Http\Controllers\MasterDataController;
 use App\Http\Controllers\ProfileController;
@@ -19,12 +20,8 @@ Route::get('/', function () {
     ]);
 });
 
-Route::get('/docs', fn () => view('swagger'));
-
-Route::get('/api/openapi.yaml', fn () => response()->file(
-    resource_path('docs/openapi.yaml'),
-    ['Content-Type' => 'application/yaml'],
-));
+Route::get('/docs', DocsController::class)->name('docs');
+Route::get('/api/openapi.yaml', [DocsController::class, 'apiYaml'])->name('api.openapi-yaml');
 
 Route::get('/absensi', [AbsensiController::class, 'index'])->name('absensi');
 Route::get('/data', [DataController::class, 'index'])->name('data');
