@@ -24,6 +24,7 @@ paths:
       summary: Health check
       description: Memeriksa apakah service log akses berjalan.
       operationId: logAksesHealth
+      security: []
       responses:
         '200':
           description: Service sehat
