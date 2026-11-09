@@ -14,6 +14,7 @@ Route::middleware('api')->group(function () {
     Route::middleware('auth:sanctum')->group(function () {
         Route::post('/log-akses/batch', [LogAksesController::class, 'storeBatch']);
         Route::post('/kelas', [MasterStoreController::class, 'kelas']);
+        Route::post('/siswa', [MasterStoreController::class, 'siswa']);
     });
 });
 

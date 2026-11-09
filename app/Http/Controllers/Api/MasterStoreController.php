@@ -4,7 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreKelasBatch;
+use App\Http\Requests\StoreSiswaBatch;
 use App\Models\Kelas;
+use App\Models\Pengguna;
+use App\Models\Siswa;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 
@@ -51,6 +54,106 @@ class MasterStoreController extends Controller
                     } else {
                         $duplicates++;
                     }
+                }
+            }
+        });
+
+        if ($inserted === $total) {
+            $message = 'All records inserted successfully.';
+        } elseif ($inserted > 0) {
+            $message = "$inserted of $total records inserted; $duplicates duplicates skipped.";
+        } else {
+            $message = 'All records were duplicates; nothing inserted.';
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $message,
+            'inserted' => $inserted,
+            'duplicates' => $duplicates,
+            'total_received' => $total,
+        ]);
+    }
+
+    /**
+     * Store a batch of siswa records.
+     *
+     * Each new student gets a `pengguna` row (tipe=siswa) and a `siswa` row
+     * sharing the same primary key. Deduplication is by `nisn`: existing NISN
+     * or repeated NISN inside the payload is counted as a duplicate. The
+     * optional `kelas` is a `nama_kelas` string; if no match is found the
+     * student is stored with a null `kelas_id`.
+     */
+    public function siswa(StoreSiswaBatch $request): JsonResponse
+    {
+        $data = $request->validated()['data'];
+        $total = count($data);
+
+        if ($total === 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Empty batch — no records to insert.',
+                'inserted' => 0,
+                'duplicates' => 0,
+                'total_received' => 0,
+            ], 422);
+        }
+
+        $kelasNames = collect($data)
+            ->pluck('kelas')
+            ->filter(fn ($nama) => $nama !== null && $nama !== '')
+            ->unique()
+            ->values()
+            ->all();
+
+        $kelasIds = Kelas::query()
+            ->whereIn('nama_kelas', $kelasNames)
+            ->pluck('id', 'nama_kelas')
+            ->all();
+
+        $existingNisn = Siswa::query()
+            ->whereIn('nisn', collect($data)->pluck('nisn')->unique()->all())
+            ->pluck('nisn')
+            ->flip()
+            ->all();
+
+        $seenNisn = [];
+        $inserted = 0;
+        $duplicates = 0;
+
+        DB::transaction(function () use ($data, $kelasIds, &$existingNisn, &$seenNisn, &$inserted, &$duplicates) {
+            foreach (array_chunk($data, 500) as $chunk) {
+                foreach ($chunk as $item) {
+                    $nisn = $item['nisn'];
+
+                    if (isset($existingNisn[$nisn]) || isset($seenNisn[$nisn])) {
+                        $duplicates++;
+
+                        continue;
+                    }
+
+                    $seenNisn[$nisn] = true;
+
+                    $penggunaData = [
+                        'tipe' => 'siswa',
+                        'nama' => $item['nama'],
+                        'foto_path' => $item['foto_path'] ?? null,
+                    ];
+
+                    if (isset($item['status_aktif'])) {
+                        $penggunaData['status_aktif'] = $item['status_aktif'];
+                    }
+
+                    $pengguna = Pengguna::create($penggunaData);
+
+                    Siswa::create([
+                        'id' => $pengguna->id,
+                        'nisn' => $nisn,
+                        'tahun_masuk' => $item['tahun_masuk'],
+                        'kelas_id' => isset($item['kelas']) ? ($kelasIds[$item['kelas']] ?? null) : null,
+                    ]);
+
+                    $inserted++;
                 }
             }
         });

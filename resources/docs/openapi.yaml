@@ -183,6 +183,67 @@ paths:
                 errors:
                   data.0.nama_kelas:
                     - The data.0.nama_kelas field is required.
+  /api/siswa:
+    post:
+      tags:
+        - Store
+      summary: Tambah batch siswa
+      description: |
+        Menambahkan sekumpulan siswa dalam satu request. Setiap siswa baru
+        dibuatkan satu baris `pengguna` (`tipe=siswa`) dan satu baris `siswa`
+        dengan primary key yang sama. Deduplikasi berdasarkan `nisn`: NISN yang
+        sudah ada di database maupun NISN berulang di dalam payload dihitung
+        sebagai `duplicates` dan tidak diubah. Field `kelas` berupa
+        `nama_kelas`; bila tidak cocok, siswa disimpan dengan `kelas_id` null.
+      operationId: storeSiswaBatch
+      security:
+        - sanctum: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - data
+              properties:
+                data:
+                  type: array
+                  minItems: 1
+                  items:
+                    $ref: '#/components/schemas/SiswaStoreItem'
+            example:
+              data:
+                - nama: Budi Contoh
+                  nisn: '0051234567'
+                  tahun_masuk: 2026
+                  kelas: XI.PPL
+      responses:
+        '200':
+          description: Batch diproses
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchResponse'
+              example:
+                success: true
+                message: All records inserted successfully.
+                inserted: 1
+                duplicates: 0
+                total_received: 1
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          description: Validasi gagal atau batch kosong
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorResponse'
+              example:
+                message: The data.0.nisn field is required.
+                errors:
+                  data.0.nisn:
+                    - The data.0.nisn field is required.
   /api/data/lokasi:
     get:
       tags:
@@ -990,6 +1051,39 @@ components:
           type: string
           nullable: true
           example: 2026/2027
+    SiswaStoreItem:
+      type: object
+      required:
+        - nama
+        - nisn
+        - tahun_masuk
+      properties:
+        nama:
+          type: string
+          example: Budi Contoh
+        nisn:
+          type: string
+          description: NISN; dipakai sebagai kunci deduplikasi.
+          example: '0051234567'
+        tahun_masuk:
+          type: integer
+          example: 2026
+        kelas:
+          type: string
+          nullable: true
+          description: Nama kelas yang dicocokkan ke `kelas.nama_kelas`.
+          example: XI.PPL
+        foto_path:
+          type: string
+          nullable: true
+          example: null
+        status_aktif:
+          type: string
+          nullable: true
+          enum:
+            - aktif
+            - nonaktif
+          example: aktif
     LogAksesItem:
       type: object
       required:
