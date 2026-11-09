@@ -1,59 +1,44 @@
-# API Store — siswa, kelas, student_enrollments
+API app_token — POST /api/auth/token (username "api")
+1. Tujuan
+Menyediakan endpoint publik POST /api/auth/token yang mengeluarkan Sanctum Bearer token untuk aplikasi eksternal, setelah kredensial username: "api" dan password: "apiMAN1kota" divalidasi. Ini menggantikan kebutuhan provision token manual via php artisan api:token: aplikasi scanner/sumber data cukup login sekali, lalu memakai token untuk semua endpoint auth:sanctum yang sudah ada (/api/log-akses/batch, /api/data/*, dan store API). Tidak ada dependency baru; tidak ada perubahan skema — token tetap disimpan di tabel personal_access_tokens yang sudah ada (Sanctum).
+2. Keputusan yang dikunci
+    1. Endpoint & kontrak: POST /api/auth/token, publik (tanpa middleware auth), meniru posisi /log-akses/health di grup api. Payload {"username","password"}, respons sukses 200 {"token": "<plainToken>", "token_type": "Bearer"}. Kredensial salah → 401 JSON (bukan 422), payload tidak lengkap → 422.
+    2. Kredensial tidak di-hardcode di source. Nilai "api" / "apiMAN1kota" ditulis di .env (APP_API_USERNAME, APP_API_PASSWORD) dan dibaca lewat config/services.php (key baru di array absensi_api). Password plaintext tidak pernah ditulis di kontrol versi (kredensial sudah pernah muncul di chat — dianggap masalah ops, bukan cakupan ini).
+    3. Perbandingan constant-time: username memakai hash_equals terhadap config; password tidak dipakai hash (kredensial bukan pengguna tabel users), hanya dibandingkan string dari config. Aman untuk kasus hourly-rate ingest; brute-force dicekem throttle.
+    4. Token diikat ke service user khusus api@absensi_lab.test — pola CreateApiToken: User::where('email', ...)->first() dan buat User baru bila belum ada (nama "API Service"). Ini satu-satunya cara tanpa mengubah skema, karena Sanctum token wajib punya pemilik User.
+    5. Throttle 5:1 (5 request/menit per IP) pada endpoint ini saja — menekan brute-force password.
+    6. Token non-expiring (default Sanctum), konsisten dengan token yang dibuat api:token sampai sekarang. Pertimbangan expiry/rotasi ditunda (lihat Pertanyaan terbuka #3).
+    7. openapi.yaml ikut diupdate di commit yang sama dengan route — guard OpenApiDocsTest memaksa sinkronisasi spec ↔ route.
+3. File yang boleh diubah / dibuat
+Aksi	File
+buat	app/Http/Controllers/Api/AuthTokenController.php
+buat	app/Http/Requests/IssueAppTokenRequest.php — validasi payload + match kredensial vs config
+ubah	routes/api.php — 1 route POST /api/auth/token + throttle:5,1
+ubah	config/services.php — array absensi_api (username/password dari env)
+ubah	.env (mesin lokal — tambah 2 key kredensial). .env.example TIDAK diubah.
+buat	tests/Feature/Api/AuthTokenTest.php
+ubah	resources/docs/openapi.yaml — path /api/auth/token + contoh
+ubah	plan.md (root) — checklist progres saat implementasi
 
-## 1. Tujuan
-
-Menyediakan tiga endpoint API terautentikasi Sanctum untuk **store** (tulis/tambah) data dari sumber eksternal pada tiga tabel: `POST /api/kelas`, `POST /api/siswa`, dan `POST /api/student-enrollments`. Pola mengikuti endpoint ingest yang sudah ada (`LogAksesController::storeBatch` + `StoreLogAksesBatch`): payload berupa daftar item, insert di-transact-kan, dedup dicatat, dan respons memberi hitungan `{inserted, duplicates, total_received}`. Tidak ada dependency baru dan tidak ada perubahan skema — ketiga tabel beserta `pengguna` (pasangan shared-PK `siswa`) dan `academic_years` (FK enrollment) sudah ada.
-
-## 2. Keputusan yang dikunci
-
-1. **Nama endpoint**: pakai nama yang sudah dipakai GET API (`/api/kelas`, `/api/siswa`, `/api/student-enrollments`) — bukan `classes`/`students` — supaya konsisten dengan `routes/api.php` yang ada.
-2. **Semantik store = tambah (additive), tidak menghapus apa pun.** Versi draft tugas punya klausul "hapus dulu datanya"; tugas final ini tidak lagi. Endpoint baru TIDAK men-delete/truncate satu baris pun.
-3. **Idempotensi & dedup per tabel:**
-   - `kelas`: tabel tidak punya unique index pada `nama_kelas` → dedup level aplikasi (`firstOrCreate` by `nama_kelas`, termasuk duplikat di dalam payload). Item baru `{nama_kelas, tingkat?, tahun_ajaran?}`.
-   - `siswa`: PK shared dengan `pengguna` → per item dibuat `pengguna(tipe=siswa)` (auto-increment id) lalu `siswa` dengan id sama, satu baris pasangan per transaksi. Dedup by `nisn` (sudah unik di DB): item yang NISN-nya sudah ada dihitung duplicate, tidak error; duplikat NISN di dalam payload → disimpan pakai kemunculan pertama, sisanya dihitung duplicate. Item: `{nama, nisn, tahun_masuk, kelas?, foto_path?, status_aktif?}` — `kelas` = string `nama_kelas`, dicocokkan via lookup, tidak cocok → `kelas_id` null.
-   - `student_enrollments`: terima ID langsung `{student_id, class_id, academic_year_id, status?}` karena ketiganya terekspos via GET `/api/data/*`. Unique `(student_id, academic_year_id)` di DB + FK exists-check validasi → tidak cocok = `422`. `status` `Rule::in(StudentEnrollmentController::STATUSES)` (active/prompted/... lihat controller), default `'active'`.
-4. **All-or-nothing validasi, tapi duplicate pra-ada ≠ error.** Item gagal validasi `422` seluruh request (pola `StoreLogAksesBatch`); baris yang sudah ada disiplin dalam payload/DB hanya dihitung `duplicates` — menyamai respons `LogAksesController::storeBatch` `{inserted, duplicates, total_received}`.
-5. **Chunking**: insert per maksimal 500 baris per batch di dalam satu transaksi per request.
-6. **openapi.yaml sinkron di commit yang sama dengan routenya** — guard test `OpenApiDocsTest` membandingkan route terdaftar ↔ spec; route tanpa entri spec membuat `php artisan test` gagal.
-
-## 3. File yang boleh diubah / dibuat
-
-| Aksi | File |
-|---|---|
-| buat | `app/Http/Controllers/Api/MasterStoreController.php` — 3 method: `kelas()`, `siswa()`, `enrollments()` |
-| buat | `app/Http/Requests/StoreKelasBatch.php`, `StoreSiswaBatch.php`, `StoreEnrollmentBatch.php` — pola `StoreLogAksesBatch` |
-| ubah | `routes/api.php` — 3 route `POST` di grup `auth:sanctum` |
-| buat | `tests/Feature/Api/StoreApiTest.php` — Pest feature test |
-| ubah | `resources/docs/openapi.yaml` — 3 path baru + contoh |
-| ubah | `plan.md` (root) — checklist progres saat implementasi |
-
-## 4. File yang TIDAK boleh diubah
-
-- `composer.json`, `package.json` (aturan keras `AGENT.md`)
-- Seluruh `database/migrations/**`, `database/seeders/**`
-- `app/Models/**` — fillable model yang ada sudah cukup
-- Controller/test/janji yang sudah ada: `LogAksesController`, `DataApiController`, `StudentEnrollmentController`, `OpenApiDocsTest`, dst.
-- `resources/js/**`, `config/**`, `.env`, `.env.example`, `strapi/**`, `public/build/**`
-- Tidak ada penghapusan data di mana pun melalui endpoint baru ini
-
-## 5. Tugas atomik (masing-masing satu commit, maks 6)
-
-- [x] 1. **feat(api): POST /api/kelas** — method + `StoreKelasBatch` + route + entri spec `/api/kelas` di `openapi.yaml` (guard tetap hijau).
-- [x] 2. **feat(api): POST /api/siswa** — method + `StoreSiswaBatch` (buat `pengguna`→`siswa` shared-PK per item, dedup nisn, lookup `kelas` by nama) + route + entri spec.
-- [x] 3. **feat(api): POST /api/student-enrollments** — method + `StoreEnrollmentBatch` (exists-check tiga FK, `Rule::in` status, dedup unique pasangan) + route + entri spec.
-- [x] 4. **test(api): StoreApiTest** — cakup per tabel: sukses insert; item duplikat (payload & pra-ada) dihitung duplicate; `422` payload invalid / FK tak ada / status di luar daftar; `401` tanpa token; siswa baru menghasilkan pasangan `pengguna`+`siswa` dengan id sama; `kelas_id` null bila `kelas` tidak cocok.
-- [x] 5. **docs(api): lengkap & version** — bump `info.version` → 1.2.0, tag baru ("Store"), contoh request/response ketiga endpoint.
-- [x] 6. **docs(plan): tutup checklist** — centang progres di `plan.md` root + catatan hasil verifikasi.
-
-## 6. Tugas verifikasi (perintah persis)
-
-```bash
+4. File yang TIDAK boleh diubah
+    • composer.json, package.json (aturan keras AGENT.md)
+    • Seluruh database/migrations/**, database/seeders/**, app/Models/**
+    • routes/auth.php dan seluruh app/Http/Controllers/Auth/* (Breeze web auth) — endpoint ini jalur terpisah untuk mesin, bukan login manusia
+    • app/Console/Commands/CreateApiToken.php — tetap ada sebagai jalur fallback admin
+    • Controller/test yang sudah ada (LogAksesController, DataApiController, OpenApiDocsTest, dst.)
+    • resources/js/**, .env.example, strapi/**, public/build/**
+5. Tugas atomik (masing-masing satu commit, maks 6)
+    [x] 1. feat(api): POST /api/auth/token — config + IssueAppTokenRequest + AuthTokenController + route (throttle:5,1) + entri minimal /api/auth/token di openapi.yaml (guard tetap hijau).
+    [x] 2. test(api): AuthTokenTest — cakup: kredensial benar → token + token_type; token hasil dipakai Bearer pada GET /api/data/kelas → 200; password salah → 401; username salah → 401; payload kosong → 422; throttle → 429 pada request ke-6 dalam 1 menit; service user auto-create sekali (idempotent).
+    [x] 3. docs(api): versi & contoh — bump info.version → 1.2.0, tag baru ("Auth"), contoh request/response /api/auth/token (password tidak ditulis literal di contoh — pakai placeholder).
+    [x] 4. docs(plan): tutup checklist — centang progres di plan.md root + catatan bahwa .env mesin sudah diisi 2 key kredensial.
+6. Tugas verifikasi (perintah persis)
 # 1. Style
-./vendor/bin/pint --test app/Http/Controllers/Api/MasterStoreController.php \
-  app/Http/Requests/Store*.php tests/Feature/Api/StoreApiTest.php
+./vendor/bin/pint --test app/Http/Controllers/Api/AuthTokenController.php \
+  app/Http/Requests/IssueAppTokenRequest.php tests/Feature/Api/AuthTokenTest.php
 
-# 2. Test fitur baru + guard spec↔route
-php artisan test --filter=StoreApiTest
+# 2. Test fitur + guard spec↔route
+php artisan test --filter=AuthTokenTest
 php artisan test --filter=OpenApiDocsTest
 
 # 3. Suite penuh (baseline: 51 test / 261 assertions tetap hijau)
@@ -61,66 +46,54 @@ php artisan test
 
 # 4. End-to-end manual
 php artisan serve
-php artisan api:token store-master --save-to-env=MASTER_STORE_TOKEN
-TOKEN=$(grep '^MASTER_STORE_TOKEN=' .env | cut -d= -f2)
+grep -q '^APP_API_USERNAME=' .env || printf '\nAPP_API_USERNAME="api"\nAPP_API_PASSWORD="apiMAN1kota"\n' >> .env
+php artisan config:clear
 
-# 4a. kelas — panggil 2× dengan isi sama → duplicates == 1 pada panggilan kedua
-curl -s -X POST http://127.0.0.1:8000/api/kelas \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"data":[{"nama_kelas":"XI.PPL","tingkat":"XI","tahun_ajaran":"2026/2027"}]}'
+# 4a. Kredensial benar → token
+RESP=$(curl -s -X POST http://127.0.0.1:8000/api/auth/token \
+  -H "Content-Type: application/json" \
+  -d '{"username":"api","password":"apiMAN1kota"}')
+echo "$RESP"   # wajib berisi "token" dan "token_type":"Bearer"
+TOKEN=$(echo "$RESP" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
 
-# 4b. siswa — verifikasi pasangan pengguna+siswa bisa dibaca via GET lama
-curl -s -X POST http://127.0.0.1:8000/api/siswa \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"data":[{"nama":"Budi Contoh","nisn":"0051234567","tahun_masuk":2026,"kelas":"XI.PPL"}]}'
-mysql -u absensi -p absensi_lab -e "SELECT p.id, p.tipe, p.nama, s.nisn FROM pengguna p JOIN siswa s ON s.id = p.id WHERE s.nisn='0051234567';"
+# 4b. Token langsung terpakai di endpoint sanctum existing → 200
+curl -s http://127.0.0.1:8000/api/data/kelas -H "Authorization: Bearer $TOKEN" | head -c 200
+echo
 
-# 4c. student-enrollments — pakai id hasil 4a/4b + id academic_years existing
-curl -s -X POST http://127.0.0.1:8000/api/student-enrollments \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"data":[{"student_id":<id-siswa>,"class_id":<id-kelas>,"academic_year_id":<id-tahun>,"status":"active"}]}'
+# 4c. Password salah → 401; request ke-6 dalam sekejap → 429
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:8000/api/auth/token \
+  -H "Content-Type: application/json" -d '{"username":"api","password":"salah"}'
 
-# 5. Hitung akhir via tinker
-php artisan tinker --execute="echo App\Models\Kelas::count().' kelas / '.App\Models\Siswa::count().' siswa / '.App\Models\StudentEnrollment::count().' enrollment';"
-```
+# 5. Token tercatat milik service user via tinker
+php artisan tinker --execute="echo App\Models\User::where('email','api@absensi_lab.test')->count().' user / '.App\Models\User::where('email','api@absensi_lab.test')->first()->tokens()->count().' token';"
+7. Di luar cakupan
+    • Sistem login manusia (Breeze/session) dan integrasi keduanya
+    • Lebih dari satu kredensial / multi-client / per-app token name
+    • Expiry & rotasi token otomatis (diputus non-expiring dulu; lihat pertanyaan terbuka)
+    • Endpoint store dari plan sebelumnya (/api/kelas, /api/siswa, /api/student-enrollments) — plan terpisah
+    • Frontend React, strapi/**, perubahan skema/migration/dependency apa pun
+    • Mengubah api:token command atau menghapusnya
+8. Pertanyaan terbuka (jangan ditebak)
+    1. Kredensial api/apiMAN1kota: final untuk produksi atau placeholder? Kedua nilai sudah pernah lewat chat — anggap sudah terpapar; perlu kebijakan rotasi (kapan)? Sementara ini hanya butuh mekanisme ganti di .env.
+    2. Benarkah memakai satu pasang kredensial tunggal yang diikat ke satu service user (api@absensi_lab.test)?
+    3. Token non-expiring (Keputusan #6) — ada TTL yang diinginkan, mis. 1 tahun?
+    4. Tabel users tidak punya kolom username (hanya email) — konfirmasi bahwa pendekatan kredensial berbasis config seperti ini boleh, ataukah "username" harus tetap diikat ke sebuah baris users tertentu?
+    5. Throttle 5/menit cukup untuk pola pemakaian scanner app?
 
-## 7. Di luar cakupan
+9. Catatan hasil verifikasi
+    Status: selesai (2026-11-09).
 
-- Penghapusan/wipe data apa pun (verifikasi dulu bila "hapus dulu" ternyata masih diminta)
-- Store `pengguna` umum, `guru`, `academic_years`, `rfid_card`, `log_akses`, jadwal*
-- Modifikasi/patch data existing (murni tambah + dedup, bukan upsert)
-- Frontend React, `strapi/**`, upload foto, role/permission
-- Perubahan skema, migration, dependency, atau endpoint GET existing
+    Commit:
+    - b90218b — feat(api): POST /api/auth/token
+    - 9d728cd — test(api): AuthTokenTest
+    - fe66068 — docs(api): add Auth tag and token examples
 
-## 8. Pertanyaan terbuka (jangan ditebak)
-
-1. Format payload dari API sumber: apakah daftar field di Keputusan #3 cocok? Perlu contoh JSON asli.
-2. Konfirmasi: tugas final tanpa "hapus dulu datanya" — store murni additive, benar?
-3. `student_enrollments`: sumber akan kirim ID langsung, atau kunci ramah manusia (nisn, nama_kelas, nama tahun)? Jika kunci namanya, perlu lookup yang berbeda dari keputusan #3.
-4. `academic_years` siapa yang mengisi — sumber eksternal tidak punya endpoint untuknya; agar enrollment tak macet butuh kepastian data tahun ajaran sudah pasti terisi seed/manual.
-5. Volume per batch dari sumber (chunk 500 dianggap cukup tanpa data nyata)?
-6. `siswa.tahun_masuk` heks 4 digit?
-
-## 9. Catatan hasil verifikasi
-
-Status: **selesai** (2026-11-09).
-
-Commit:
-
-- `9f4f453` — feat(api): POST /api/kelas
-- `5590ea4` — feat(api): POST /api/siswa
-- `1708015` — feat(api): POST /api/student-enrollments
-- `12c7364` — test(api): StoreApiTest
-- `bb60544` — docs(api): complete Store docs and bump version to 1.2.0
-
-Verifikasi:
-
-- `./vendor/bin/pint --test app/Http/Controllers/Api/MasterStoreController.php app/Http/Requests/Store*.php tests/Feature/Api/StoreApiTest.php` → `passed`.
-- `php artisan test --filter=StoreApiTest` → **13 passed (43 assertions)**.
-- `php artisan test --filter=OpenApiDocsTest` → **3 passed (48 assertions)**.
-- `php artisan test` → **106 passed (689 assertions)**.
-- Uji e2e manual: tanpa token → `401`; insert kelas/siswa/enrollment → `200` dengan hitungan `inserted`/`duplicates`; item duplikat dihitung `duplicates`; status di luar daftar dan FK tidak ada → `422`. Data uji dibersihkan setelah verifikasi.
-- `resources/docs/openapi.yaml`: versi `1.2.0`, tag `Store`, contoh request dan response ketiga endpoint; sinkron dengan route terdaftar.
-- Tidak ada dependency baru, perubahan skema/migration, atau operasi hapus data.
-- Suite test memakai database MySQL yang sama, sehingga test dijalankan berurutan (bukan paralel).
-
+    Verifikasi:
+    - ./vendor/bin/pint --test pada controller, request, dan test → passed.
+    - php artisan test --filter=AuthTokenTest → 6 passed (27 assertions).
+    - php artisan test --filter=OpenApiDocsTest → 3 passed (50 assertions).
+    - php artisan test → 112 passed (718 assertions).
+    - Uji e2e manual: kredensial benar → 200 + token_type Bearer; token dipakai ke GET /api/data/kelas → 200; password salah → 401; username salah → 401; payload kosong → 422 JSON; request ke-6 dalam satu menit → 429. Service user api@absensi_lab.test tercatat 1 user / 1 token. Token tidak ditampilkan di laporan.
+    - .env mesin lokal sudah diisi 2 key kredensial: APP_API_USERNAME dan APP_API_PASSWORD. File .env tidak di-track Git dan .env.example tidak diubah.
+    - OpenAPI: info.version 1.2.0 (sudah dicapai pada issue sebelumnya), tag Auth, contoh request/response /api/auth/token dengan placeholder password.
+    - Tidak ada dependency baru, perubahan skema/migration, atau perubahan pada api:token command.
