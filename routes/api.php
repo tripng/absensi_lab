@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AuthTokenController;
 use App\Http\Controllers\Api\DataApiController;
 use App\Http\Controllers\Api\LogAksesController;
 use App\Http\Controllers\Api\MasterStoreController;
@@ -9,6 +10,7 @@ use Illuminate\Support\Facades\Route;
 // Middleware 'api' memastikan response error berupa JSON bukan redirect.
 Route::middleware('api')->group(function () {
     Route::get('/log-akses/health', [LogAksesController::class, 'health']);
+    Route::post('/auth/token', [AuthTokenController::class, 'store'])->middleware('throttle:5,1');
 
     // API token required — kirim Bearer token di Authorization header.
     Route::middleware('auth:sanctum')->group(function () {
