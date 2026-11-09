@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\DataApiController;
 use App\Http\Controllers\Api\LogAksesController;
+use App\Http\Controllers\Api\MasterStoreController;
 use Illuminate\Support\Facades\Route;
 
 // Route API untuk aplikasi scan eksternal.
@@ -12,6 +13,7 @@ Route::middleware('api')->group(function () {
     // API token required — kirim Bearer token di Authorization header.
     Route::middleware('auth:sanctum')->group(function () {
         Route::post('/log-akses/batch', [LogAksesController::class, 'storeBatch']);
+        Route::post('/kelas', [MasterStoreController::class, 'kelas']);
     });
 });
 

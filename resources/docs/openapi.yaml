@@ -20,6 +20,8 @@ tags:
     description: Endpoint baca data master (read-only)
   - name: Lookup
     description: Endpoint lookup gabungan (read-only)
+  - name: Store
+    description: Endpoint penambahan data master (additive, dengan deduplikasi)
 paths:
   /api/log-akses/health:
     get:
@@ -123,6 +125,64 @@ paths:
                 errors:
                   data:
                     - The data field is required.
+  /api/kelas:
+    post:
+      tags:
+        - Store
+      summary: Tambah batch kelas
+      description: |
+        Menambahkan sekumpulan kelas dalam satu request. Deduplikasi dilakukan
+        pada level aplikasi berdasarkan `nama_kelas`: kelas yang sudah ada di
+        database maupun nama yang berulang di dalam payload dihitung sebagai
+        `duplicates` dan tidak diubah. Endpoint ini tidak menghapus data.
+      operationId: storeKelasBatch
+      security:
+        - sanctum: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - data
+              properties:
+                data:
+                  type: array
+                  minItems: 1
+                  items:
+                    $ref: '#/components/schemas/KelasStoreItem'
+            example:
+              data:
+                - nama_kelas: XI.PPL
+                  tingkat: XI
+                  tahun_ajaran: 2026/2027
+      responses:
+        '200':
+          description: Batch diproses
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchResponse'
+              example:
+                success: true
+                message: All records inserted successfully.
+                inserted: 1
+                duplicates: 0
+                total_received: 1
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          description: Validasi gagal atau batch kosong
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorResponse'
+              example:
+                message: The data.0.nama_kelas field is required.
+                errors:
+                  data.0.nama_kelas:
+                    - The data.0.nama_kelas field is required.
   /api/data/lokasi:
     get:
       tags:
@@ -913,6 +973,23 @@ components:
           example:
             message: Unauthenticated.
   schemas:
+    KelasStoreItem:
+      type: object
+      required:
+        - nama_kelas
+      properties:
+        nama_kelas:
+          type: string
+          description: Nama kelas; dipakai sebagai kunci deduplikasi.
+          example: XI.PPL
+        tingkat:
+          type: string
+          nullable: true
+          example: XI
+        tahun_ajaran:
+          type: string
+          nullable: true
+          example: 2026/2027
     LogAksesItem:
       type: object
       required:
