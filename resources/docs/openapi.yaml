@@ -6,6 +6,8 @@ info:
     API absensi_lab untuk aplikasi scan eksternal dan integrasi data master.
 
     - `GET /api/log-akses/health` bersifat publik (tanpa autentikasi).
+    - `POST /api/auth/token` bersifat publik untuk menukar kredensial aplikasi
+      dengan Bearer token Sanctum (dibatasi 5 request per menit per IP).
     - `POST /api/log-akses/batch` memerlukan Bearer token Sanctum.
     - Endpoint baca data master berada di bawah `/api/data/*` dan memerlukan
       Bearer token Sanctum.
@@ -19,6 +21,8 @@ servers:
   - url: http://127.0.0.1:8000
     description: Server lokal (loopback)
 tags:
+  - name: Auth
+    description: Endpoint penerbitan token untuk aplikasi eksternal
   - name: Log Akses
     description: Endpoint penerimaan log akses RFID
   - name: Master Data
@@ -64,6 +68,8 @@ paths:
                 service: absensi_lab-log-akses-api
   /api/auth/token:
     post:
+      tags:
+        - Auth
       summary: Terbitkan token aplikasi
       description: |
         Menukar kredensial aplikasi eksternal dengan Bearer token Sanctum.
@@ -108,6 +114,12 @@ paths:
                   token_type:
                     type: string
                     example: Bearer
+              examples:
+                issued:
+                  summary: Token berhasil diterbitkan
+                  value:
+                    token: '1|plain-text-token'
+                    token_type: Bearer
         '401':
           description: Kredensial salah
           content:
@@ -122,6 +134,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ValidationErrorResponse'
+              example:
+                message: The username field is required.
+                errors:
+                  username:
+                    - The username field is required.
+                  password:
+                    - The password field is required.
         '429':
           description: Terlalu banyak percobaan
           content:
