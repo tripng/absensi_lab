@@ -1,13 +1,18 @@
 openapi: 3.0.3
 info:
-  title: absensi_lab Log Akses API
-  version: 1.1.0
+  title: absensi_lab API
+  version: 1.2.0
   description: |
-    API untuk aplikasi scan eksternal yang mengirim data log akses RFID
-    ke absensi_lab.
+    API absensi_lab untuk aplikasi scan eksternal dan integrasi data master.
 
     - `GET /api/log-akses/health` bersifat publik (tanpa autentikasi).
     - `POST /api/log-akses/batch` memerlukan Bearer token Sanctum.
+    - Endpoint baca data master berada di bawah `/api/data/*` dan memerlukan
+      Bearer token Sanctum.
+    - Endpoint store bersifat additive (tidak menghapus data) dan memerlukan
+      Bearer token Sanctum: `POST /api/kelas`, `POST /api/siswa`, dan
+      `POST /api/student-enrollments`. Baris yang sudah ada atau duplikat di
+      dalam payload dilaporkan melalui field `duplicates`.
 servers:
   - url: http://localhost:8000
     description: Server lokal
@@ -164,12 +169,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BatchResponse'
-              example:
-                success: true
-                message: All records inserted successfully.
-                inserted: 1
-                duplicates: 0
-                total_received: 1
+              examples:
+                inserted:
+                  summary: Semua record baru
+                  value:
+                    success: true
+                    message: All records inserted successfully.
+                    inserted: 1
+                    duplicates: 0
+                    total_received: 1
+                duplicates:
+                  summary: Semua record sudah ada
+                  value:
+                    success: true
+                    message: All records were duplicates; nothing inserted.
+                    inserted: 0
+                    duplicates: 1
+                    total_received: 1
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '422':
@@ -225,12 +241,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BatchResponse'
-              example:
-                success: true
-                message: All records inserted successfully.
-                inserted: 1
-                duplicates: 0
-                total_received: 1
+              examples:
+                inserted:
+                  summary: Semua record baru
+                  value:
+                    success: true
+                    message: All records inserted successfully.
+                    inserted: 1
+                    duplicates: 0
+                    total_received: 1
+                duplicates:
+                  summary: Semua record sudah ada
+                  value:
+                    success: true
+                    message: All records were duplicates; nothing inserted.
+                    inserted: 0
+                    duplicates: 1
+                    total_received: 1
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '422':
@@ -286,12 +313,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BatchResponse'
-              example:
-                success: true
-                message: All records inserted successfully.
-                inserted: 1
-                duplicates: 0
-                total_received: 1
+              examples:
+                inserted:
+                  summary: Semua record baru
+                  value:
+                    success: true
+                    message: All records inserted successfully.
+                    inserted: 1
+                    duplicates: 0
+                    total_received: 1
+                duplicates:
+                  summary: Semua record sudah ada
+                  value:
+                    success: true
+                    message: All records were duplicates; nothing inserted.
+                    inserted: 0
+                    duplicates: 1
+                    total_received: 1
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '422':
