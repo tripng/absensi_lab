@@ -3,11 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\StoreEnrollmentBatch;
 use App\Http\Requests\StoreKelasBatch;
 use App\Http\Requests\StoreSiswaBatch;
 use App\Models\Kelas;
 use App\Models\Pengguna;
 use App\Models\Siswa;
+use App\Models\StudentEnrollment;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 
@@ -151,6 +153,83 @@ class MasterStoreController extends Controller
                         'nisn' => $nisn,
                         'tahun_masuk' => $item['tahun_masuk'],
                         'kelas_id' => isset($item['kelas']) ? ($kelasIds[$item['kelas']] ?? null) : null,
+                    ]);
+
+                    $inserted++;
+                }
+            }
+        });
+
+        if ($inserted === $total) {
+            $message = 'All records inserted successfully.';
+        } elseif ($inserted > 0) {
+            $message = "$inserted of $total records inserted; $duplicates duplicates skipped.";
+        } else {
+            $message = 'All records were duplicates; nothing inserted.';
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $message,
+            'inserted' => $inserted,
+            'duplicates' => $duplicates,
+            'total_received' => $total,
+        ]);
+    }
+
+    /**
+     * Store a batch of student_enrollments records.
+     *
+     * Students, classes, and academic years are accepted as existing IDs.
+     * Deduplication follows the database unique key
+     * (student_id, academic_year_id): existing pairs or repeated pairs inside
+     * the payload are counted as duplicates and left untouched.
+     */
+    public function enrollments(StoreEnrollmentBatch $request): JsonResponse
+    {
+        $data = $request->validated()['data'];
+        $total = count($data);
+
+        if ($total === 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Empty batch — no records to insert.',
+                'inserted' => 0,
+                'duplicates' => 0,
+                'total_received' => 0,
+            ], 422);
+        }
+
+        $existingPairs = StudentEnrollment::query()
+            ->whereIn('student_id', collect($data)->pluck('student_id')->unique()->all())
+            ->whereIn('academic_year_id', collect($data)->pluck('academic_year_id')->unique()->all())
+            ->get(['student_id', 'academic_year_id'])
+            ->map(fn (StudentEnrollment $enrollment) => $enrollment->student_id.'|'.$enrollment->academic_year_id)
+            ->flip()
+            ->all();
+
+        $seenPairs = [];
+        $inserted = 0;
+        $duplicates = 0;
+
+        DB::transaction(function () use ($data, &$existingPairs, &$seenPairs, &$inserted, &$duplicates) {
+            foreach (array_chunk($data, 500) as $chunk) {
+                foreach ($chunk as $item) {
+                    $key = $item['student_id'].'|'.$item['academic_year_id'];
+
+                    if (isset($existingPairs[$key]) || isset($seenPairs[$key])) {
+                        $duplicates++;
+
+                        continue;
+                    }
+
+                    $seenPairs[$key] = true;
+
+                    StudentEnrollment::create([
+                        'student_id' => $item['student_id'],
+                        'class_id' => $item['class_id'],
+                        'academic_year_id' => $item['academic_year_id'],
+                        'status' => $item['status'] ?? 'active',
                     ]);
 
                     $inserted++;

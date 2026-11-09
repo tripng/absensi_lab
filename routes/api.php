@@ -15,6 +15,7 @@ Route::middleware('api')->group(function () {
         Route::post('/log-akses/batch', [LogAksesController::class, 'storeBatch']);
         Route::post('/kelas', [MasterStoreController::class, 'kelas']);
         Route::post('/siswa', [MasterStoreController::class, 'siswa']);
+        Route::post('/student-enrollments', [MasterStoreController::class, 'enrollments']);
     });
 });
 

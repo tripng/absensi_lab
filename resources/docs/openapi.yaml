@@ -244,6 +244,67 @@ paths:
                 errors:
                   data.0.nisn:
                     - The data.0.nisn field is required.
+  /api/student-enrollments:
+    post:
+      tags:
+        - Store
+      summary: Tambah batch student enrollment
+      description: |
+        Menambahkan sekumpulan pendaftaran siswa dalam satu request. Ketiga
+        foreign key (`student_id`, `class_id`, `academic_year_id`) harus sudah
+        ada; bila tidak, seluruh request ditolak dengan `422`. Deduplikasi
+        mengikuti unique key database `(student_id, academic_year_id)`: pasangan
+        yang sudah ada maupun berulang di dalam payload dihitung sebagai
+        `duplicates` dan tidak diubah. `status` default `active`.
+      operationId: storeStudentEnrollmentBatch
+      security:
+        - sanctum: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - data
+              properties:
+                data:
+                  type: array
+                  minItems: 1
+                  items:
+                    $ref: '#/components/schemas/StudentEnrollmentStoreItem'
+            example:
+              data:
+                - student_id: 7
+                  class_id: 1
+                  academic_year_id: 1
+                  status: active
+      responses:
+        '200':
+          description: Batch diproses
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchResponse'
+              example:
+                success: true
+                message: All records inserted successfully.
+                inserted: 1
+                duplicates: 0
+                total_received: 1
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          description: Validasi gagal, FK tidak ada, status tidak valid, atau batch kosong
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorResponse'
+              example:
+                message: The selected data.0.student_id is invalid.
+                errors:
+                  data.0.student_id:
+                    - The selected data.0.student_id is invalid.
   /api/data/lokasi:
     get:
       tags:
@@ -1084,6 +1145,40 @@ components:
             - aktif
             - nonaktif
           example: aktif
+    StudentEnrollmentStoreItem:
+      type: object
+      required:
+        - student_id
+        - class_id
+        - academic_year_id
+      properties:
+        student_id:
+          type: integer
+          format: int64
+          description: ID siswa (referensi tabel `siswa`).
+          example: 7
+        class_id:
+          type: integer
+          format: int64
+          description: ID kelas (referensi tabel `kelas`).
+          example: 1
+        academic_year_id:
+          type: integer
+          format: int64
+          description: ID tahun ajaran (referensi tabel `academic_years`).
+          example: 1
+        status:
+          type: string
+          nullable: true
+          description: Status enrollment; default `active`.
+          enum:
+            - active
+            - promoted
+            - retained
+            - graduated
+            - transferred
+            - dropped
+          example: active
     LogAksesItem:
       type: object
       required:
