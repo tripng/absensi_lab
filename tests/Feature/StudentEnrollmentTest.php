@@ -19,9 +19,9 @@ function makeEnrollmentAdmin()
     ]);
 }
 
-function enrollmentStudentId(string $nisn): int
+function enrollmentStudentNisn(string $nisn): string
 {
-    return (int) DB::table('siswa')->where('nisn', $nisn)->value('id');
+    return (string) DB::table('siswa')->where('nisn', $nisn)->value('nisn');
 }
 
 function enrollmentClassId(string $namaKelas, string $tahunAjaran): int
@@ -65,13 +65,13 @@ it('index emits enrollment props from DB and success flash', function () {
 
 it('stores a valid enrollment and syncs siswa kelas_id', function () {
     $admin = makeEnrollmentAdmin();
-    $studentId = enrollmentStudentId('0067654321');
+    $studentNisn = enrollmentStudentNisn('0067654321');
     $classId = enrollmentClassId('XI.1', '2027/2028');
     $yearId = enrollmentYearId('2027/2028');
 
     $this->actingAs($admin)
         ->post('/student-enrollments', [
-            'student_id' => $studentId,
+            'student_id' => $studentNisn,
             'class_id' => $classId,
             'academic_year_id' => $yearId,
             'status' => 'active',
@@ -80,23 +80,23 @@ it('stores a valid enrollment and syncs siswa kelas_id', function () {
         ->assertSessionHas('success');
 
     $this->assertDatabaseHas('student_enrollments', [
-        'student_id' => $studentId,
+        'student_id' => $studentNisn,
         'class_id' => $classId,
         'academic_year_id' => $yearId,
         'status' => 'active',
     ]);
-    $this->assertDatabaseHas('siswa', ['id' => $studentId, 'kelas_id' => $classId]);
+    $this->assertDatabaseHas('siswa', ['nisn' => $studentNisn, 'kelas_id' => $classId]);
 });
 
 it('rejects an invalid enrollment status', function () {
     $admin = makeEnrollmentAdmin();
-    $studentId = enrollmentStudentId('0067654321');
+    $studentNisn = enrollmentStudentNisn('0067654321');
     $classId = enrollmentClassId('XI.1', '2027/2028');
     $yearId = enrollmentYearId('2027/2028');
 
     $this->actingAs($admin)
         ->post('/student-enrollments', [
-            'student_id' => $studentId,
+            'student_id' => $studentNisn,
             'class_id' => $classId,
             'academic_year_id' => $yearId,
             'status' => 'invalid-status',
@@ -104,20 +104,20 @@ it('rejects an invalid enrollment status', function () {
         ->assertSessionHasErrors('status');
 
     $this->assertDatabaseMissing('student_enrollments', [
-        'student_id' => $studentId,
+        'student_id' => $studentNisn,
         'academic_year_id' => $yearId,
     ]);
 });
 
 it('rejects a duplicate student and academic year enrollment', function () {
     $admin = makeEnrollmentAdmin();
-    $studentId = enrollmentStudentId('0061234567');
+    $studentNisn = enrollmentStudentNisn('0061234567');
     $classId = enrollmentClassId('X.1', '2026/2027');
     $yearId = enrollmentYearId('2026/2027');
 
     $this->actingAs($admin)
         ->post('/student-enrollments', [
-            'student_id' => $studentId,
+            'student_id' => $studentNisn,
             'class_id' => $classId,
             'academic_year_id' => $yearId,
             'status' => 'active',
@@ -132,7 +132,7 @@ it('rejects invalid foreign keys', function () {
 
     $this->actingAs($admin)
         ->post('/student-enrollments', [
-            'student_id' => 999999,
+            'student_id' => '9999999999',
             'class_id' => 999999,
             'academic_year_id' => 999999,
             'status' => 'active',
@@ -144,19 +144,19 @@ it('rejects invalid foreign keys', function () {
 
 it('updates enrollment status and syncs siswa kelas_id', function () {
     $admin = makeEnrollmentAdmin();
-    $studentId = enrollmentStudentId('0067654321');
+    $studentNisn = enrollmentStudentNisn('0067654321');
     $classId = enrollmentClassId('X.1', '2026/2027');
     $yearId = enrollmentYearId('2026/2027');
     $enrollmentId = (int) DB::table('student_enrollments')
-        ->where('student_id', $studentId)
+        ->where('student_id', $studentNisn)
         ->where('academic_year_id', $yearId)
         ->value('id');
 
-    $this->assertDatabaseHas('siswa', ['id' => $studentId, 'kelas_id' => $classId]);
+    $this->assertDatabaseHas('siswa', ['nisn' => $studentNisn, 'kelas_id' => $classId]);
 
     $this->actingAs($admin)
         ->put("/student-enrollments/{$enrollmentId}", [
-            'student_id' => $studentId,
+            'student_id' => $studentNisn,
             'class_id' => $classId,
             'academic_year_id' => $yearId,
             'status' => 'graduated',
@@ -165,29 +165,29 @@ it('updates enrollment status and syncs siswa kelas_id', function () {
         ->assertSessionHas('success');
 
     $this->assertDatabaseHas('student_enrollments', ['id' => $enrollmentId, 'status' => 'graduated']);
-    $this->assertDatabaseHas('siswa', ['id' => $studentId, 'kelas_id' => null]);
+    $this->assertDatabaseHas('siswa', ['nisn' => $studentNisn, 'kelas_id' => null]);
 
     $this->actingAs($admin)
         ->put("/student-enrollments/{$enrollmentId}", [
-            'student_id' => $studentId,
+            'student_id' => $studentNisn,
             'class_id' => $classId,
             'academic_year_id' => $yearId,
             'status' => 'active',
         ])
         ->assertRedirect('/student-enrollments');
 
-    $this->assertDatabaseHas('siswa', ['id' => $studentId, 'kelas_id' => $classId]);
+    $this->assertDatabaseHas('siswa', ['nisn' => $studentNisn, 'kelas_id' => $classId]);
 });
 
 it('rejects a class and academic year mismatch', function () {
     $admin = makeEnrollmentAdmin();
-    $studentId = enrollmentStudentId('0067654321');
+    $studentNisn = enrollmentStudentNisn('0067654321');
     $classId = enrollmentClassId('X.1', '2026/2027');
     $yearId = enrollmentYearId('2027/2028');
 
     $this->actingAs($admin)
         ->post('/student-enrollments', [
-            'student_id' => $studentId,
+            'student_id' => $studentNisn,
             'class_id' => $classId,
             'academic_year_id' => $yearId,
             'status' => 'active',
@@ -195,17 +195,17 @@ it('rejects a class and academic year mismatch', function () {
         ->assertSessionHasErrors('academic_year_id');
 
     $this->assertDatabaseMissing('student_enrollments', [
-        'student_id' => $studentId,
+        'student_id' => $studentNisn,
         'academic_year_id' => $yearId,
     ]);
 });
 
 it('destroys an enrollment and recomputes siswa kelas_id', function () {
     $admin = makeEnrollmentAdmin();
-    $studentId = enrollmentStudentId('0067654321');
+    $studentNisn = enrollmentStudentNisn('0067654321');
     $yearId = enrollmentYearId('2026/2027');
     $enrollmentId = (int) DB::table('student_enrollments')
-        ->where('student_id', $studentId)
+        ->where('student_id', $studentNisn)
         ->where('academic_year_id', $yearId)
         ->value('id');
 
@@ -215,5 +215,5 @@ it('destroys an enrollment and recomputes siswa kelas_id', function () {
         ->assertSessionHas('success');
 
     $this->assertDatabaseMissing('student_enrollments', ['id' => $enrollmentId]);
-    $this->assertDatabaseHas('siswa', ['id' => $studentId, 'kelas_id' => null]);
+    $this->assertDatabaseHas('siswa', ['nisn' => $studentNisn, 'kelas_id' => null]);
 });

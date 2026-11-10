@@ -22,16 +22,16 @@ function dataApiSiswaQuerySeedStudents(int $count): void
 
     DB::table('pengguna')->insert($pengguna);
 
-    $ids = DB::table('pengguna')
+    $penggunaIds = DB::table('pengguna')
         ->where('nama', 'like', 'Query Test %')
         ->orderBy('id')
         ->pluck('id')
         ->all();
 
     $siswa = [];
-    foreach ($ids as $index => $id) {
+    foreach ($penggunaIds as $index => $penggunaId) {
         $siswa[] = [
-            'id' => $id,
+            'pengguna_id' => $penggunaId,
             'nisn' => sprintf('9%09d', $index + 1),
             'tahun_masuk' => 2026,
             'kelas_id' => null,
@@ -53,11 +53,11 @@ beforeEach(function () {
     ];
 });
 
-it('returns the first 500 students ordered by id by default', function () {
+it('returns the first 500 students ordered by nisn by default', function () {
     dataApiSiswaQuerySeedStudents(510);
 
-    $ids = DB::table('siswa')->orderBy('id')->pluck('id')->all();
-    $total = count($ids);
+    $nisns = DB::table('siswa')->orderBy('nisn')->pluck('nisn')->all();
+    $total = count($nisns);
 
     $response = $this->withHeaders($this->headers)
         ->getJson('/api/data/siswa')
@@ -72,16 +72,15 @@ it('returns the first 500 students ordered by id by default', function () {
     $data = $response->json('data');
 
     expect($data)->toHaveCount(500)
-        ->and($data[0]['id'])->toBe($ids[0])
-        ->and($data[499]['id'])->toBe($ids[499])
+        ->and(array_column($data, 'nisn'))->toBe(array_slice($nisns, 0, 500))
         ->and($total)->toBeGreaterThan(500);
 });
 
 it('honours page and per_page offsets', function () {
     dataApiSiswaQuerySeedStudents(25);
 
-    $ids = DB::table('siswa')->orderBy('id')->pluck('id')->all();
-    $total = count($ids);
+    $nisns = DB::table('siswa')->orderBy('nisn')->pluck('nisn')->all();
+    $total = count($nisns);
 
     $response = $this->withHeaders($this->headers)
         ->getJson('/api/data/siswa?page=2&per_page=10')
@@ -96,7 +95,7 @@ it('honours page and per_page offsets', function () {
     $data = $response->json('data');
 
     expect($data)->toHaveCount(10)
-        ->and(array_column($data, 'id'))->toBe(array_slice($ids, 10, 10));
+        ->and(array_column($data, 'nisn'))->toBe(array_slice($nisns, 10, 10));
 });
 
 it('clamps per_page above the maximum to 500', function () {

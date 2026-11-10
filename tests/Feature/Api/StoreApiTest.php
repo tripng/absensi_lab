@@ -25,7 +25,7 @@ it('requires a sanctum token for %s', function (string $path, array $payload) {
     'kelas' => ['/api/kelas', ['data' => [['nama_kelas' => 'ZZ.AUTH']]]],
     'siswa' => ['/api/siswa', ['data' => [['nama' => 'Auth', 'nisn' => '9990000000', 'tahun_masuk' => 2026]]]],
     'student-enrollments' => ['/api/student-enrollments', ['data' => [
-        ['student_id' => 1, 'class_id' => 1, 'academic_year_id' => 1],
+        ['student_id' => '0061234567', 'class_id' => 1, 'academic_year_id' => 1],
     ]]],
 ]);
 
@@ -64,7 +64,7 @@ it('rejects an invalid kelas payload', function () {
     expect(DB::table('kelas')->count())->toBe($before);
 });
 
-it('stores a siswa with a shared-pk pengguna row and resolves kelas by name', function () {
+it('stores a siswa with a separate pengguna row via pengguna_id and resolves kelas by name', function () {
     $kelasId = DB::table('kelas')->where('nama_kelas', 'X.2')->value('id');
 
     $this->withHeaders($this->headers)
@@ -91,17 +91,17 @@ it('stores a siswa with a shared-pk pengguna row and resolves kelas by name', fu
     $siswa = DB::table('siswa')->where('nisn', '9990001001')->first();
 
     expect($siswa)->not->toBeNull()
-        ->and((int) $siswa->id)->toBe((int) DB::table('pengguna')->where('id', $siswa->id)->value('id'));
+        ->and($siswa->pengguna_id)->not->toBeNull();
 
     $this->assertDatabaseHas('pengguna', [
-        'id' => $siswa->id,
+        'id' => $siswa->pengguna_id,
         'tipe' => 'siswa',
         'nama' => 'Budi Baru',
         'foto_path' => 'foto/budi.jpg',
         'status_aktif' => 'nonaktif',
     ]);
     $this->assertDatabaseHas('siswa', [
-        'id' => $siswa->id,
+        'nisn' => '9990001001',
         'kelas_id' => $kelasId,
     ]);
 });
@@ -163,7 +163,7 @@ it('rejects an invalid siswa payload', function () {
 });
 
 it('stores student enrollments with default status', function () {
-    $studentId = DB::table('siswa')->where('nisn', '0067654321')->value('id');
+    $studentNisn = '0067654321';
     $classId = DB::table('kelas')
         ->where('nama_kelas', 'XI.1')
         ->where('tahun_ajaran', '2027/2028')
@@ -173,7 +173,7 @@ it('stores student enrollments with default status', function () {
     $this->withHeaders($this->headers)
         ->postJson('/api/student-enrollments', [
             'data' => [
-                ['student_id' => $studentId, 'class_id' => $classId, 'academic_year_id' => $yearId],
+                ['student_id' => $studentNisn, 'class_id' => $classId, 'academic_year_id' => $yearId],
             ],
         ])
         ->assertOk()
@@ -185,7 +185,7 @@ it('stores student enrollments with default status', function () {
         ]);
 
     $this->assertDatabaseHas('student_enrollments', [
-        'student_id' => $studentId,
+        'student_id' => $studentNisn,
         'class_id' => $classId,
         'academic_year_id' => $yearId,
         'status' => 'active',
@@ -193,8 +193,8 @@ it('stores student enrollments with default status', function () {
 });
 
 it('counts existing and in-payload duplicate enrollment pairs as duplicates', function () {
-    $ahmadId = DB::table('siswa')->where('nisn', '0061234567')->value('id');
-    $sitiId = DB::table('siswa')->where('nisn', '0067654321')->value('id');
+    $ahmadNisn = '0061234567';
+    $sitiNisn = '0067654321';
     $classX1 = DB::table('kelas')->where('nama_kelas', 'X.1')->value('id');
     $classXI1 = DB::table('kelas')
         ->where('nama_kelas', 'XI.1')
@@ -206,9 +206,9 @@ it('counts existing and in-payload duplicate enrollment pairs as duplicates', fu
     $this->withHeaders($this->headers)
         ->postJson('/api/student-enrollments', [
             'data' => [
-                ['student_id' => $ahmadId, 'class_id' => $classX1, 'academic_year_id' => $year2026, 'status' => 'promoted'],
-                ['student_id' => $sitiId, 'class_id' => $classXI1, 'academic_year_id' => $year2027],
-                ['student_id' => $sitiId, 'class_id' => $classXI1, 'academic_year_id' => $year2027],
+                ['student_id' => $ahmadNisn, 'class_id' => $classX1, 'academic_year_id' => $year2026, 'status' => 'promoted'],
+                ['student_id' => $sitiNisn, 'class_id' => $classXI1, 'academic_year_id' => $year2027],
+                ['student_id' => $sitiNisn, 'class_id' => $classXI1, 'academic_year_id' => $year2027],
             ],
         ])
         ->assertOk()
@@ -220,13 +220,13 @@ it('counts existing and in-payload duplicate enrollment pairs as duplicates', fu
         ]);
 
     expect(DB::table('student_enrollments')
-        ->where('student_id', $sitiId)
+        ->where('student_id', $sitiNisn)
         ->where('academic_year_id', $year2027)
         ->count())->toBe(1);
 });
 
 it('rejects an enrollment with an invalid status', function () {
-    $studentId = DB::table('siswa')->where('nisn', '0067654321')->value('id');
+    $studentNisn = '0067654321';
     $classId = DB::table('kelas')
         ->where('nama_kelas', 'XI.1')
         ->where('tahun_ajaran', '2027/2028')
@@ -236,14 +236,14 @@ it('rejects an enrollment with an invalid status', function () {
     $this->withHeaders($this->headers)
         ->postJson('/api/student-enrollments', [
             'data' => [
-                ['student_id' => $studentId, 'class_id' => $classId, 'academic_year_id' => $yearId, 'status' => 'bogus'],
+                ['student_id' => $studentNisn, 'class_id' => $classId, 'academic_year_id' => $yearId, 'status' => 'bogus'],
             ],
         ])
         ->assertStatus(422)
         ->assertJsonValidationErrors('data.0.status');
 
     $this->assertDatabaseMissing('student_enrollments', [
-        'student_id' => $studentId,
+        'student_id' => $studentNisn,
         'academic_year_id' => $yearId,
     ]);
 });
@@ -254,7 +254,7 @@ it('rejects enrollment payloads with missing foreign keys', function () {
     $this->withHeaders($this->headers)
         ->postJson('/api/student-enrollments', [
             'data' => [
-                ['student_id' => 999999, 'class_id' => 999999, 'academic_year_id' => 999999],
+                ['student_id' => '9999999999', 'class_id' => 999999, 'academic_year_id' => 999999],
             ],
         ])
         ->assertStatus(422)

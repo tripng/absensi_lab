@@ -77,7 +77,7 @@ it('returns a non-empty data array for %s', function (string $path, array $field
     'pengguna' => ['/api/data/pengguna', ['id', 'tipe', 'nama']],
     'kelas' => ['/api/data/kelas', ['id', 'nama_kelas']],
     'guru' => ['/api/data/guru', ['id', 'nip', 'jabatan']],
-    'siswa' => ['/api/data/siswa', ['id', 'nisn', 'kelas_id']],
+    'siswa' => ['/api/data/siswa', ['nisn', 'pengguna_id', 'kelas_id']],
     'rfid-card' => ['/api/data/rfid-card', ['id', 'uid', 'pengguna_id', 'status']],
     'log-akses' => ['/api/data/log-akses', ['id', 'rfid_id', 'lokasi_id', 'jenis', 'waktu_scan', 'status']],
     'mapel' => ['/api/data/mapel', ['id', 'kode_mapel', 'nama_mapel']],
