@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: absensi_lab API
-  version: 1.3.0
+  version: 1.4.0
   description: |
     API absensi_lab untuk aplikasi scan eksternal dan integrasi data master.
 
@@ -294,7 +294,8 @@ paths:
       description: |
         Menambahkan sekumpulan siswa dalam satu request. Setiap siswa baru
         dibuatkan satu baris `pengguna` (`tipe=siswa`) dan satu baris `siswa`
-        dengan primary key yang sama. Deduplikasi berdasarkan `nisn`: NISN yang
+        yang terhubung lewat `pengguna_id` (PK `siswa` adalah `nisn`).
+        Deduplikasi berdasarkan `nisn`: NISN yang
         sudah ada di database maupun NISN berulang di dalam payload dihitung
         sebagai `duplicates` dan tidak diubah. Field `kelas` berupa
         `nama_kelas`; bila tidak cocok, siswa disimpan dengan `kelas_id` null.
@@ -364,8 +365,9 @@ paths:
         - Store
       summary: Tambah batch student enrollment
       description: |
-        Menambahkan sekumpulan pendaftaran siswa dalam satu request. Ketiga
-        foreign key (`student_id`, `class_id`, `academic_year_id`) harus sudah
+        Menambahkan sekumpulan pendaftaran siswa dalam satu request. `student_id`
+        berupa NISN string (PK `siswa`), sedangkan `class_id` dan
+        `academic_year_id` berupa ID integer. Ketiga foreign key harus sudah
         ada; bila tidak, seluruh request ditolak dengan `422`. Deduplikasi
         mengikuti unique key database `(student_id, academic_year_id)`: pasangan
         yang sudah ada maupun berulang di dalam payload dihitung sebagai
@@ -389,7 +391,7 @@ paths:
                     $ref: '#/components/schemas/StudentEnrollmentStoreItem'
             example:
               data:
-                - student_id: 7
+                - student_id: '0067654321'
                   class_id: 1
                   academic_year_id: 1
                   status: active
@@ -584,7 +586,7 @@ paths:
                     created_at: '2026-10-22T04:00:00.000000Z'
                     updated_at: '2026-10-30T02:15:00.000000Z'
                     siswa:
-                      - id: 7
+                      - pengguna_id: 7
                         nisn: '0067654321'
                         tahun_masuk: 2026
                         kelas_id: 1
@@ -652,7 +654,7 @@ paths:
       tags:
         - Master Data
       summary: Daftar siswa terpaginasi
-      description: Mengembalikan siswa terpaginasi, diurutkan berdasarkan `id`, beserta relasi `pengguna` dan `kelas`. `page` default 1 dan `per_page` default 500 (maksimal 500). Parameter `nisn` memfilter satu siswa secara exact.
+      description: Mengembalikan siswa terpaginasi, diurutkan berdasarkan `nisn`, beserta relasi `pengguna` dan `kelas`. `page` default 1 dan `per_page` default 500 (maksimal 500). Parameter `nisn` memfilter satu siswa secara exact.
       operationId: dataSiswaIndex
       security:
         - sanctum: []
@@ -690,26 +692,7 @@ paths:
                 $ref: '#/components/schemas/SiswaEnvelope'
               example:
                 data:
-                  - id: 7
-                    nisn: '0067654321'
-                    tahun_masuk: 2026
-                    kelas_id: 1
-                    pengguna:
-                      id: 7
-                      tipe: siswa
-                      nama: Siti Nurhaliza
-                      foto_path: null
-                      status_aktif: aktif
-                      created_at: '2026-10-22T04:00:00.000000Z'
-                      updated_at: '2026-10-30T02:15:00.000000Z'
-                    kelas:
-                      id: 1
-                      nama_kelas: X.1
-                      tingkat: X
-                      tahun_ajaran: 2026/2027
-                      created_at: '2026-10-22T04:00:00.000000Z'
-                      updated_at: '2026-10-30T02:15:00.000000Z'
-                  - id: 8
+                  - pengguna_id: 8
                     nisn: '0061234567'
                     tahun_masuk: 2026
                     kelas_id: 2
@@ -726,6 +709,25 @@ paths:
                       nama_kelas: XI.1
                       tingkat: XI
                       tahun_ajaran: 2027/2028
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
+                  - pengguna_id: 7
+                    nisn: '0067654321'
+                    tahun_masuk: 2026
+                    kelas_id: 1
+                    pengguna:
+                      id: 7
+                      tipe: siswa
+                      nama: Siti Nurhaliza
+                      foto_path: null
+                      status_aktif: aktif
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
+                    kelas:
+                      id: 1
+                      nama_kelas: X.1
+                      tingkat: X
+                      tahun_ajaran: 2026/2027
                       created_at: '2026-10-22T04:00:00.000000Z'
                       updated_at: '2026-10-30T02:15:00.000000Z'
                 meta:
@@ -1047,7 +1049,7 @@ paths:
                     updated_at: '2026-10-30T02:15:00.000000Z'
                     student_enrollments:
                       - id: 1
-                        student_id: 6
+                        student_id: '0061234567'
                         class_id: 1
                         academic_year_id: 1
                         status: promoted
@@ -1081,14 +1083,14 @@ paths:
               example:
                 data:
                   - id: 1
-                    student_id: 6
+                    student_id: '0061234567'
                     class_id: 1
                     academic_year_id: 1
                     status: promoted
                     created_at: '2026-10-22T04:00:00.000000Z'
                     updated_at: '2026-10-30T02:15:00.000000Z'
                     siswa:
-                      id: 6
+                      pengguna_id: 6
                       nisn: '0061234567'
                       tahun_masuk: 2026
                       kelas_id: 16
@@ -1223,7 +1225,6 @@ paths:
                     kelas_id: null
                     nama_kelas: null
                     tingkat: null
-                    siswa_id: null
                     nisn: null
                     guru_id: 1
                     nip: '198001012005011001'
@@ -1237,7 +1238,6 @@ paths:
                     kelas_id: 1
                     nama_kelas: X.1
                     tingkat: X
-                    siswa_id: 7
                     nisn: '0067654321'
                     guru_id: null
                     nip: null
@@ -1322,10 +1322,9 @@ components:
         - academic_year_id
       properties:
         student_id:
-          type: integer
-          format: int64
-          description: ID siswa (referensi tabel `siswa`).
-          example: 7
+          type: string
+          description: NISN siswa (referensi `siswa.nisn`, termasuk leading zero).
+          example: '0067654321'
         class_id:
           type: integer
           format: int64
@@ -1562,15 +1561,17 @@ components:
     SiswaRef:
       type: object
       required:
-        - id
         - nisn
+        - pengguna_id
         - tahun_masuk
       properties:
-        id:
-          type: integer
-          format: int64
         nisn:
           type: string
+          description: Primary key `siswa` (NISN, termasuk leading zero).
+        pengguna_id:
+          type: integer
+          format: int64
+          description: Referensi ke `pengguna.id`.
         tahun_masuk:
           type: integer
         kelas_id:
@@ -1821,8 +1822,9 @@ components:
           type: integer
           format: int64
         student_id:
-          type: integer
-          format: int64
+          type: string
+          description: NISN siswa (referensi `siswa.nisn`).
+          example: '0061234567'
         class_id:
           type: integer
           format: int64
@@ -2232,10 +2234,6 @@ components:
           nullable: true
         tingkat:
           type: string
-          nullable: true
-        siswa_id:
-          type: integer
-          format: int64
           nullable: true
         nisn:
           type: string
