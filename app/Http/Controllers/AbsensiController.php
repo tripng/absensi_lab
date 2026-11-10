@@ -66,7 +66,7 @@ class AbsensiController extends Controller
      * Fetch the 5 most recent scan records for a given pengguna.tipe.
      *
      * Uses the v_scan_lookup view which already joins log_akses ->
-     * rfid_card -> pengguna -> siswa/guru, exposing nisn/nip + nama_kelas.
+     * rfid_card -> siswa/guru, exposing nama/nisn/nip + nama_kelas.
      * Returns up to 5 rows shaped for the DetailPanel employee cards.
      */
     private function lastScansByType(string $tipe, int $limit = 5): array
@@ -76,15 +76,15 @@ class AbsensiController extends Controller
         $rows = DB::connection('mysql')->table('log_akses as la')
             ->select([
                 'la.id',
-                'la.rfid_id',
+                'la.uid',
                 'la.lokasi_id',
                 'la.jenis',
                 'la.waktu_scan',
                 'la.status',
                 'la.keterangan',
-                'p.tipe',
-                'p.nama',
-                'p.foto_path',
+                'v.tipe',
+                'v.nama',
+                'v.foto_path',
                 'v.nisn',
                 'v.nip',
                 'v.nama_kelas',
@@ -92,11 +92,10 @@ class AbsensiController extends Controller
                 'r.uid',
                 'l.nama_lokasi',
             ])
-            ->join('rfid_card as r', 'r.id', '=', 'la.rfid_id')
+            ->join('rfid_card as r', 'r.uid', '=', 'la.uid')
             ->join('v_scan_lookup as v', 'v.uid', '=', 'r.uid')
-            ->join('pengguna as p', 'p.id', '=', 'r.pengguna_id')
             ->join('lokasi as l', 'l.id', '=', 'la.lokasi_id')
-            ->where('p.tipe', $tipe)
+            ->where('v.tipe', $tipe)
             ->where('la.waktu_scan', 'REGEXP', '^[0-9]+$')
             ->orderByRaw('CAST(la.waktu_scan AS UNSIGNED) DESC')
             ->limit($limit)
@@ -151,9 +150,9 @@ class AbsensiController extends Controller
 
         // 1. Total Absensi — log_akses row count for siswa tipe, only 'masuk' status
         $totalAbsensi = (int) $db->table('log_akses as la')
-            ->join('rfid_card as r', 'r.id', '=', 'la.rfid_id')
-            ->join('pengguna as p', 'p.id', '=', 'r.pengguna_id')
-            ->where('p.tipe', 'siswa')
+            ->join('rfid_card as r', 'r.uid', '=', 'la.uid')
+            ->join('v_scan_lookup as v', 'v.uid', '=', 'r.uid')
+            ->where('v.tipe', 'siswa')
             ->where('la.jenis', 'masuk')
             ->count();
 
@@ -163,16 +162,14 @@ class AbsensiController extends Controller
         // 3. Total Keluar — log_akses with jenis='keluar'
         $totalKeluar = (int) $db->table('log_akses')->where('jenis', 'keluar')->count();
 
-        // 4. Total Kartu Siswa — rfid_card belong to siswa tipe only
+        // 4. Total Kartu Siswa — rfid_card yang pemiliknya siswa (r.nisn = siswa.nisn)
         $totalKartuSiswa = (int) $db->table('rfid_card as r')
-            ->join('pengguna as p', 'p.id', '=', 'r.pengguna_id')
-            ->where('p.tipe', 'siswa')
+            ->join('siswa as s', 's.nisn', '=', 'r.nisn')
             ->count();
 
-        // 5. Total Kartu Tamu — rfid_card that are NOT siswa (i.e. guru)
+        // 5. Total Kartu Tamu — rfid_card yang pemiliknya guru (r.nisn = guru.nip)
         $totalKartuTamu = (int) $db->table('rfid_card as r')
-            ->join('pengguna as p', 'p.id', '=', 'r.pengguna_id')
-            ->where('p.tipe', '!=', 'siswa')
+            ->join('guru as g', 'g.nip', '=', 'r.nisn')
             ->count();
 
         // 6. Log akses per tanggal — dari kolom waktu_scan (unix-epoch sebagai

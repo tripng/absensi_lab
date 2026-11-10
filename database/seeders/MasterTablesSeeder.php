@@ -60,7 +60,7 @@ class MasterTablesSeeder extends Seeder
 
         DB::table('rfid_card')->insert([
             'uid' => 'DEV-RFID-0001',
-            'pengguna_id' => DB::table('guru')->value('id'),
+            'nisn' => DB::table('guru')->value('nip'),
             'status' => 'aktif',
         ]);
 

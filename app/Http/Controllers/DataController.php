@@ -16,7 +16,7 @@ class DataController extends Controller
 {
     /**
      * Tampilkan seluruh data absensi dari tabel log_akses.
-     * Join ke rfid_card, pengguna, v_scan_lookup
+     * Join ke rfid_card dan v_scan_lookup
      * agar kolom nama, nisn/nip, tipe, dan nama_kelas lengkap.
      * Dukung filter rentang tanggal (start_date sampai end_date) dan kelas.
      */
@@ -50,15 +50,14 @@ class DataController extends Controller
                 la.jenis,
                 la.waktu_scan,
                 la.status,
-                p.tipe,
-                p.nama as nama,
+                v.tipe,
+                v.nama as nama,
                 v.nisn,
                 v.nip,
                 v.nama_kelas,
                 v.tingkat
             ')
-            ->join('rfid_card as r', 'r.id', '=', 'la.rfid_id')
-            ->join('pengguna as p', 'p.id', '=', 'r.pengguna_id')
+            ->join('rfid_card as r', 'r.uid', '=', 'la.uid')
             ->leftJoin('v_scan_lookup as v', 'v.uid', '=', 'r.uid')
             ->where('la.waktu_scan', 'REGEXP', '^[0-9]+$')
             ->orderByRaw('CAST(la.waktu_scan AS UNSIGNED) DESC');
@@ -190,8 +189,7 @@ class DataController extends Controller
         // Group: uid => set tanggal (d-m-Y string) yang pernah scan.
         $scanRaw = $db->table('log_akses as la')
             ->selectRaw('r.uid, la.jenis, FROM_UNIXTIME(CAST(la.waktu_scan AS UNSIGNED), "%Y-%m-%d") as tgl')
-            ->join('rfid_card as r', 'r.id', '=', 'la.rfid_id')
-            ->join('pengguna as p', 'p.id', '=', 'r.pengguna_id')
+            ->join('rfid_card as r', 'r.uid', '=', 'la.uid')
             ->leftJoin('v_scan_lookup as v', 'v.uid', '=', 'r.uid')
             ->where('la.waktu_scan', 'REGEXP', '^[0-9]+$')
             ->where('v.nama_kelas', $kelas)

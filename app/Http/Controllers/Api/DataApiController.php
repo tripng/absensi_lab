@@ -121,8 +121,7 @@ class DataApiController extends Controller
     public function rfidCard(): JsonResponse
     {
         $rows = RfidCard::query()
-            ->with('pengguna')
-            ->orderBy('id')
+            ->orderBy('uid')
             ->limit(self::MASTER_LIMIT)
             ->get();
 
@@ -136,7 +135,7 @@ class DataApiController extends Controller
         $page = max(1, (int) $request->query('page', 1));
 
         $paginator = LogAkses::query()
-            ->with(['rfidCard.pengguna', 'lokasi'])
+            ->with(['rfidCard', 'lokasi'])
             ->orderByDesc('id')
             ->paginate($perPage, ['*'], 'page', $page);
 
