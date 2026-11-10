@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: absensi_lab API
-  version: 1.4.0
+  version: 1.5.0
   description: |
     API absensi_lab untuk aplikasi scan eksternal dan integrasi data master.
 
@@ -12,9 +12,10 @@ info:
     - Endpoint baca data master berada di bawah `/api/data/*` dan memerlukan
       Bearer token Sanctum.
     - Endpoint store bersifat additive (tidak menghapus data) dan memerlukan
-      Bearer token Sanctum: `POST /api/kelas`, `POST /api/siswa`, dan
-      `POST /api/student-enrollments`. Baris yang sudah ada atau duplikat di
-      dalam payload dilaporkan melalui field `duplicates`.
+      Bearer token Sanctum: `POST /api/kelas`, `POST /api/siswa`,
+      `POST /api/student-enrollments`, dan `POST /api/rfid-card`. Baris yang
+      sudah ada atau duplikat di dalam payload dilaporkan melalui field
+      `duplicates`.
 servers:
   - url: http://localhost:8000
     description: Server lokal
@@ -157,9 +158,10 @@ paths:
       description: |
         Menyimpan sekumpulan record log akses dalam satu request.
 
-        Duplikasi dideteksi berdasarkan kombinasi `rfid_id`, `lokasi_id`, dan
-        `waktu_scan`. Record yang sudah ada dilewati dan dilaporkan pada field
-        `duplicates`.
+        `uid` adalah UID kartu RFID (string, referensi `rfid_card.uid`), bukan
+        lagi ID integer. Duplikasi dideteksi berdasarkan kombinasi `uid`,
+        `lokasi_id`, dan `waktu_scan` (unique key `scan_unik`). Record yang
+        sudah ada dilewati dan dilaporkan pada field `duplicates`.
       operationId: logAksesStoreBatch
       security:
         - sanctum: []
@@ -179,7 +181,7 @@ paths:
                     $ref: '#/components/schemas/LogAksesItem'
             example:
               data:
-                - rfid_id: 1
+                - uid: DEV-RFID-0001
                   lokasi_id: 1
                   jenis: masuk
                   waktu_scan: '1700000000'
@@ -192,12 +194,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BatchResponse'
-              example:
-                success: true
-                message: All records inserted successfully.
-                inserted: 1
-                duplicates: 0
-                total_received: 1
+              examples:
+                inserted:
+                  summary: Semua record baru
+                  value:
+                    success: true
+                    message: All records inserted successfully.
+                    inserted: 1
+                    duplicates: 0
+                    total_received: 1
+                duplicates:
+                  summary: Semua record sudah ada
+                  value:
+                    success: true
+                    message: All records were duplicates; nothing inserted.
+                    inserted: 0
+                    duplicates: 1
+                    total_received: 1
         '401':
           description: Token tidak ada atau tidak valid
           content:
@@ -207,16 +220,16 @@ paths:
               example:
                 message: Unauthenticated.
         '422':
-          description: Validasi gagal atau batch kosong
+          description: Validasi gagal (termasuk uid tidak dikenal) atau batch kosong
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ValidationErrorResponse'
               example:
-                message: The data field is required.
+                message: The selected data.0.uid is invalid.
                 errors:
-                  data:
-                    - The data field is required.
+                  data.0.uid:
+                    - The selected data.0.uid is invalid.
   /api/kelas:
     post:
       tags:
@@ -815,13 +828,18 @@ paths:
       tags:
         - Master Data
       summary: Daftar kartu RFID
-      description: Mengembalikan maksimal 500 kartu RFID, diurutkan berdasarkan `id`, beserta relasi `pengguna`.
+      description: >-
+        Mengembalikan maksimal 500 kartu RFID, diurutkan berdasarkan `uid`.
+        Setiap baris berisi `uid` (primary key), `nisn` (pemilik — NISN siswa
+        atau NIP guru; null bila belum terdaftar), `status`, dan
+        `tanggal_terdaftar`. Tidak ada lagi kolom `id`/`pengguna_id` maupun
+        relasi `pengguna`.
       operationId: dataRfidCardIndex
       security:
         - sanctum: []
       responses:
         '200':
-          description: Daftar kartu RFID beserta relasi pengguna.
+          description: Daftar kartu RFID diurutkan berdasarkan uid.
           content:
             application/json:
               schema:
@@ -835,20 +853,16 @@ paths:
                           $ref: '#/components/schemas/RfidCard'
               example:
                 data:
-                  - id: 1
-                    uid: DEV-RFID-0001
-                    pengguna_id: 1
+                  - uid: DEV-RFID-0001
+                    nisn: '198001012005011001'
                     status: aktif
                     tanggal_terdaftar: null
                     created_at: '2026-10-22T04:00:00.000000Z'
-                    pengguna:
-                      id: 1
-                      tipe: guru
-                      nama: Rina Sari, S.Kom.
-                      foto_path: null
-                      status_aktif: aktif
-                      created_at: '2026-10-22T04:00:00.000000Z'
-                      updated_at: '2026-10-30T02:15:00.000000Z'
+                  - uid: A1B2C3D4
+                    nisn: '0061234567'
+                    status: aktif
+                    tanggal_terdaftar: '2026-11-10'
+                    created_at: '2026-11-10T04:00:00.000000Z'
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/mapel:
@@ -1195,7 +1209,7 @@ paths:
       tags:
         - Log Akses
       summary: Daftar log akses terpaginasi
-      description: Mengembalikan log akses terbaru (urut `id` menurun) dengan paginasi. `page` default 1 dan `per_page` default 50 (maksimal 500). Setiap record menyertakan relasi `rfid_card.pengguna` dan `lokasi`.
+      description: Mengembalikan log akses terbaru (urut `id` menurun) dengan paginasi. `page` default 1 dan `per_page` default 50 (maksimal 500). Setiap record menyertakan `uid` kartu (string), relasi `rfid_card` (`uid`, `nisn`, `status`), dan `lokasi`.
       operationId: dataLogAksesIndex
       security:
         - sanctum: []
@@ -1219,7 +1233,7 @@ paths:
             default: 50
       responses:
         '200':
-          description: Daftar log akses beserta metadata paginasi dan relasi rfid_card.pengguna serta lokasi.
+          description: Daftar log akses beserta metadata paginasi dan relasi rfid_card serta lokasi.
           content:
             application/json:
               schema:
@@ -1227,7 +1241,7 @@ paths:
               example:
                 data:
                   - id: 1
-                    rfid_id: 1
+                    uid: DEV-RFID-0001
                     lokasi_id: 1
                     jenis: masuk
                     waktu_scan: '1761696000'
@@ -1235,20 +1249,11 @@ paths:
                     keterangan: null
                     status_sync: 0
                     rfid_card:
-                      id: 1
                       uid: DEV-RFID-0001
-                      pengguna_id: 1
+                      nisn: '198001012005011001'
                       status: aktif
                       tanggal_terdaftar: null
                       created_at: '2026-10-22T04:00:00.000000Z'
-                      pengguna:
-                        id: 1
-                        tipe: guru
-                        nama: Rina Sari, S.Kom.
-                        foto_path: null
-                        status_aktif: aktif
-                        created_at: '2026-10-22T04:00:00.000000Z'
-                        updated_at: '2026-10-30T02:15:00.000000Z'
                     lokasi:
                       id: 1
                       nama_lokasi: Gerbang Utama
@@ -1449,16 +1454,17 @@ components:
     LogAksesItem:
       type: object
       required:
-        - rfid_id
+        - uid
         - lokasi_id
         - jenis
         - waktu_scan
         - status
       properties:
-        rfid_id:
-          type: integer
-          description: ID kartu RFID (referensi tabel `rfid_card`).
-          example: 1
+        uid:
+          type: string
+          maxLength: 50
+          description: UID kartu RFID (referensi `rfid_card.uid`).
+          example: DEV-RFID-0001
         lokasi_id:
           type: integer
           description: ID lokasi (referensi tabel `lokasi`).
@@ -1680,19 +1686,18 @@ components:
     RfidCardRef:
       type: object
       required:
-        - id
         - uid
-        - pengguna_id
         - status
       properties:
-        id:
-          type: integer
-          format: int64
         uid:
           type: string
-        pengguna_id:
-          type: integer
-          format: int64
+          description: Primary key kartu RFID (UID fisik).
+          example: DEV-RFID-0001
+        nisn:
+          type: string
+          nullable: true
+          description: Pemilik kartu — NISN siswa atau NIP guru; null bila belum terdaftar.
+          example: '198001012005011001'
         status:
           type: string
           enum:
@@ -2076,12 +2081,6 @@ components:
     RfidCard:
       allOf:
         - $ref: '#/components/schemas/RfidCardRef'
-        - type: object
-          properties:
-            pengguna:
-              allOf:
-                - $ref: '#/components/schemas/PenggunaRef'
-              nullable: true
     Mapel:
       allOf:
         - $ref: '#/components/schemas/MapelRef'
@@ -2186,7 +2185,7 @@ components:
       type: object
       required:
         - id
-        - rfid_id
+        - uid
         - lokasi_id
         - jenis
         - waktu_scan
@@ -2196,9 +2195,10 @@ components:
         id:
           type: integer
           format: int64
-        rfid_id:
-          type: integer
-          format: int64
+        uid:
+          type: string
+          description: UID kartu RFID (referensi `rfid_card.uid`).
+          example: DEV-RFID-0001
         lokasi_id:
           type: integer
           format: int64
