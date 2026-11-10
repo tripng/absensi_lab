@@ -651,25 +651,36 @@ paths:
     get:
       tags:
         - Master Data
-      summary: Daftar siswa
-      description: Mengembalikan maksimal 500 siswa, diurutkan berdasarkan `id`, beserta relasi `pengguna` dan `kelas`.
+      summary: Daftar siswa terpaginasi
+      description: Mengembalikan siswa terpaginasi, diurutkan berdasarkan `id`, beserta relasi `pengguna` dan `kelas`. `page` default 1 dan `per_page` default 500 (maksimal 500).
       operationId: dataSiswaIndex
       security:
         - sanctum: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          description: Halaman yang diminta (mulai dari 1).
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: per_page
+          in: query
+          required: false
+          description: Jumlah record per halaman (maksimal 500).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 500
       responses:
         '200':
-          description: Daftar siswa beserta relasi pengguna dan kelas.
+          description: Daftar siswa beserta metadata paginasi, relasi pengguna, dan kelas.
           content:
             application/json:
               schema:
-                allOf:
-                  - $ref: '#/components/schemas/DataEnvelope'
-                  - type: object
-                    properties:
-                      data:
-                        type: array
-                        items:
-                          $ref: '#/components/schemas/Siswa'
+                $ref: '#/components/schemas/SiswaEnvelope'
               example:
                 data:
                   - id: 7
@@ -691,6 +702,13 @@ paths:
                       tahun_ajaran: 2026/2027
                       created_at: '2026-10-22T04:00:00.000000Z'
                       updated_at: '2026-10-30T02:15:00.000000Z'
+                meta:
+                  current_page: 1
+                  per_page: 500
+                  total: 1
+                  last_page: 1
+                  from: 1
+                  to: 1
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/rfid-card:
@@ -2085,6 +2103,40 @@ components:
           allOf:
             - $ref: '#/components/schemas/LokasiRef'
           nullable: true
+    SiswaEnvelope:
+      type: object
+      required:
+        - data
+        - meta
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Siswa'
+        meta:
+          type: object
+          required:
+            - current_page
+            - per_page
+            - total
+            - last_page
+            - from
+            - to
+          properties:
+            current_page:
+              type: integer
+            per_page:
+              type: integer
+            total:
+              type: integer
+            last_page:
+              type: integer
+            from:
+              type: integer
+              nullable: true
+            to:
+              type: integer
+              nullable: true
     LogAksesEnvelope:
       type: object
       required:

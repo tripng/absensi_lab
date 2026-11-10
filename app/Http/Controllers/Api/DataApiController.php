@@ -84,15 +84,32 @@ class DataApiController extends Controller
         return response()->json(['data' => $rows]);
     }
 
-    public function siswa(): JsonResponse
+    public function siswa(Request $request): JsonResponse
     {
-        $rows = Siswa::query()
+        $perPage = $request->query('per_page', self::MASTER_LIMIT);
+        $perPage = is_numeric($perPage) ? (int) $perPage : self::MASTER_LIMIT;
+        $perPage = max(1, min($perPage, self::MAX_PER_PAGE));
+
+        $page = $request->query('page', 1);
+        $page = is_numeric($page) ? (int) $page : 1;
+        $page = max(1, $page);
+
+        $paginator = Siswa::query()
             ->with(['pengguna', 'kelas'])
             ->orderBy('id')
-            ->limit(self::MASTER_LIMIT)
-            ->get();
+            ->paginate($perPage, ['*'], 'page', $page);
 
-        return response()->json(['data' => $rows]);
+        return response()->json([
+            'data' => $paginator->items(),
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+                'last_page' => $paginator->lastPage(),
+                'from' => $paginator->firstItem(),
+                'to' => $paginator->lastItem(),
+            ],
+        ]);
     }
 
     public function rfidCard(): JsonResponse
