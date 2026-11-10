@@ -6,26 +6,28 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * siswa — 1:1 ke pengguna (shared PK), many-to-one kelas.
- * PK int(11) signed (shared) → $keyType='int', $incrementing=false.
+ * siswa — many-to-one kelas, 1:1 ke pengguna via pengguna_id.
+ * PK string `nisn` (bukan int shared-PK lagi) → $incrementing=false, $keyType='string'.
  */
 class Siswa extends Model
 {
     protected $table = 'siswa';
 
+    protected $primaryKey = 'nisn';
+
     public $timestamps = false;
 
     public $incrementing = false;
 
-    protected $keyType = 'int';
+    protected $keyType = 'string';
 
     protected $fillable = [
-        'id', 'nisn', 'tahun_masuk', 'kelas_id',
+        'nisn', 'pengguna_id', 'tahun_masuk', 'kelas_id',
     ];
 
     public function pengguna(): BelongsTo
     {
-        return $this->belongsTo(Pengguna::class, 'id');
+        return $this->belongsTo(Pengguna::class, 'pengguna_id', 'id');
     }
 
     public function kelas(): BelongsTo
