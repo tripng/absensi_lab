@@ -18,6 +18,7 @@ Route::middleware('api')->group(function () {
         Route::post('/kelas', [MasterStoreController::class, 'kelas']);
         Route::post('/siswa', [MasterStoreController::class, 'siswa']);
         Route::post('/student-enrollments', [MasterStoreController::class, 'enrollments']);
+        Route::post('/rfid-card', [MasterStoreController::class, 'rfidCard']);
     });
 });
 

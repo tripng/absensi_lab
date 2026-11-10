@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreEnrollmentBatch;
 use App\Http\Requests\StoreKelasBatch;
+use App\Http\Requests\StoreRfidCardBatch;
 use App\Http\Requests\StoreSiswaBatch;
 use App\Models\Kelas;
 use App\Models\Pengguna;
+use App\Models\RfidCard;
 use App\Models\Siswa;
 use App\Models\StudentEnrollment;
 use Illuminate\Http\JsonResponse;
@@ -153,6 +155,82 @@ class MasterStoreController extends Controller
                         'nisn' => $nisn,
                         'tahun_masuk' => $item['tahun_masuk'],
                         'kelas_id' => isset($item['kelas']) ? ($kelasIds[$item['kelas']] ?? null) : null,
+                    ]);
+
+                    $inserted++;
+                }
+            }
+        });
+
+        if ($inserted === $total) {
+            $message = 'All records inserted successfully.';
+        } elseif ($inserted > 0) {
+            $message = "$inserted of $total records inserted; $duplicates duplicates skipped.";
+        } else {
+            $message = 'All records were duplicates; nothing inserted.';
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $message,
+            'inserted' => $inserted,
+            'duplicates' => $duplicates,
+            'total_received' => $total,
+        ]);
+    }
+
+    /**
+     * Store a batch of RFID cards.
+     *
+     * `uid` is the primary key and the deduplication key: a card that already
+     * exists in the database or repeats inside the payload is counted as a
+     * duplicate and left untouched. `nisn` is optional and, when present,
+     * must match an existing `siswa.nisn` or `guru.nip` (validated at the
+     * request layer). `status` defaults to `aktif`.
+     */
+    public function rfidCard(StoreRfidCardBatch $request): JsonResponse
+    {
+        $data = $request->validated()['data'];
+        $total = count($data);
+
+        if ($total === 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Empty batch — no records to insert.',
+                'inserted' => 0,
+                'duplicates' => 0,
+                'total_received' => 0,
+            ], 422);
+        }
+
+        $existingUids = RfidCard::query()
+            ->whereIn('uid', collect($data)->pluck('uid')->unique()->all())
+            ->pluck('uid')
+            ->flip()
+            ->all();
+
+        $seenUids = [];
+        $inserted = 0;
+        $duplicates = 0;
+
+        DB::transaction(function () use ($data, &$existingUids, &$seenUids, &$inserted, &$duplicates) {
+            foreach (array_chunk($data, 500) as $chunk) {
+                foreach ($chunk as $item) {
+                    $uid = $item['uid'];
+
+                    if (isset($existingUids[$uid]) || isset($seenUids[$uid])) {
+                        $duplicates++;
+
+                        continue;
+                    }
+
+                    $seenUids[$uid] = true;
+
+                    RfidCard::create([
+                        'uid' => $uid,
+                        'nisn' => $item['nisn'] ?? null,
+                        'status' => $item['status'] ?? 'aktif',
+                        'tanggal_terdaftar' => $item['tanggal_terdaftar'] ?? null,
                     ]);
 
                     $inserted++;
