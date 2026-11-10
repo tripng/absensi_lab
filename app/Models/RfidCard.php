@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class RfidCard extends Model
 {
@@ -11,12 +10,13 @@ class RfidCard extends Model
 
     public $timestamps = false;
 
-    protected $fillable = [
-        'uid', 'pengguna_id', 'status', 'tanggal_terdaftar',
-    ];
+    public $incrementing = false;
 
-    public function pengguna(): BelongsTo
-    {
-        return $this->belongsTo(Pengguna::class, 'pengguna_id', 'id');
-    }
+    protected $primaryKey = 'uid';
+
+    protected $keyType = 'string';
+
+    protected $fillable = [
+        'uid', 'nisn', 'status', 'tanggal_terdaftar',
+    ];
 }

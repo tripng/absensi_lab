@@ -15,7 +15,7 @@ class LogAkses extends Model
 
     public function rfidCard(): BelongsTo
     {
-        return $this->belongsTo(RfidCard::class, 'rfid_id', 'id');
+        return $this->belongsTo(RfidCard::class, 'uid', 'uid');
     }
 
     public function lokasi(): BelongsTo
