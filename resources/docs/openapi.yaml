@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: absensi_lab API
-  version: 1.2.0
+  version: 1.3.0
   description: |
     API absensi_lab untuk aplikasi scan eksternal dan integrasi data master.
 
@@ -709,13 +709,32 @@ paths:
                       tahun_ajaran: 2026/2027
                       created_at: '2026-10-22T04:00:00.000000Z'
                       updated_at: '2026-10-30T02:15:00.000000Z'
+                  - id: 8
+                    nisn: '0061234567'
+                    tahun_masuk: 2026
+                    kelas_id: 2
+                    pengguna:
+                      id: 8
+                      tipe: siswa
+                      nama: Ahmad Fauzi
+                      foto_path: null
+                      status_aktif: aktif
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
+                    kelas:
+                      id: 2
+                      nama_kelas: XI.1
+                      tingkat: XI
+                      tahun_ajaran: 2027/2028
+                      created_at: '2026-10-22T04:00:00.000000Z'
+                      updated_at: '2026-10-30T02:15:00.000000Z'
                 meta:
                   current_page: 1
-                  per_page: 500
-                  total: 1
-                  last_page: 1
+                  per_page: 2
+                  total: 3
+                  last_page: 2
                   from: 1
-                  to: 1
+                  to: 2
         '401':
           $ref: '#/components/responses/Unauthenticated'
   /api/data/rfid-card:
