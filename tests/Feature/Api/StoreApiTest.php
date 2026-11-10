@@ -27,6 +27,7 @@ it('requires a sanctum token for %s', function (string $path, array $payload) {
     'student-enrollments' => ['/api/student-enrollments', ['data' => [
         ['student_id' => '0061234567', 'class_id' => 1, 'academic_year_id' => 1],
     ]]],
+    'rfid-card' => ['/api/rfid-card', ['data' => [['uid' => 'ZZ.AUTH-CARD']]]],
 ]);
 
 it('stores kelas while counting existing and in-payload duplicates', function () {
@@ -160,6 +161,92 @@ it('rejects an invalid siswa payload', function () {
         ->assertJsonValidationErrors('data.0.nisn');
 
     expect(DB::table('pengguna')->count())->toBe($before);
+});
+
+it('stores rfid cards for siswa and guru owners with default status', function () {
+    $guruNip = DB::table('guru')->value('nip');
+
+    $this->withHeaders($this->headers)
+        ->postJson('/api/rfid-card', [
+            'data' => [
+                ['uid' => 'ZZ.CARD-SISWA', 'nisn' => '0061234567'],
+                ['uid' => 'ZZ.CARD-GURU', 'nisn' => $guruNip],
+                ['uid' => 'ZZ.CARD-OWNERLESS'],
+            ],
+        ])
+        ->assertOk()
+        ->assertJson([
+            'success' => true,
+            'inserted' => 3,
+            'duplicates' => 0,
+            'total_received' => 3,
+        ]);
+
+    $this->assertDatabaseHas('rfid_card', [
+        'uid' => 'ZZ.CARD-SISWA',
+        'nisn' => '0061234567',
+        'status' => 'aktif',
+    ]);
+    $this->assertDatabaseHas('rfid_card', [
+        'uid' => 'ZZ.CARD-GURU',
+        'nisn' => $guruNip,
+        'status' => 'aktif',
+    ]);
+    $this->assertDatabaseHas('rfid_card', [
+        'uid' => 'ZZ.CARD-OWNERLESS',
+        'nisn' => null,
+        'status' => 'aktif',
+    ]);
+});
+
+it('counts existing and in-payload duplicate rfid uid as duplicates', function () {
+    $existingUid = DB::table('rfid_card')->value('uid');
+
+    $this->withHeaders($this->headers)
+        ->postJson('/api/rfid-card', [
+            'data' => [
+                ['uid' => $existingUid],
+                ['uid' => 'ZZ.CARD-DUP', 'nisn' => '0061234567'],
+                ['uid' => 'ZZ.CARD-DUP', 'nisn' => '0061234567'],
+            ],
+        ])
+        ->assertOk()
+        ->assertJson([
+            'success' => true,
+            'inserted' => 1,
+            'duplicates' => 2,
+            'total_received' => 3,
+        ]);
+
+    expect(DB::table('rfid_card')->where('uid', 'ZZ.CARD-DUP')->count())->toBe(1);
+});
+
+it('rejects an rfid card whose nisn matches neither siswa nor guru', function () {
+    $before = DB::table('rfid_card')->count();
+
+    $this->withHeaders($this->headers)
+        ->postJson('/api/rfid-card', [
+            'data' => [
+                ['uid' => 'ZZ.CARD-BAD-OWNER', 'nisn' => '9999999999'],
+            ],
+        ])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('data.0.nisn');
+
+    expect(DB::table('rfid_card')->count())->toBe($before);
+});
+
+it('rejects an rfid card with an invalid status', function () {
+    $this->withHeaders($this->headers)
+        ->postJson('/api/rfid-card', [
+            'data' => [
+                ['uid' => 'ZZ.CARD-STATUS', 'nisn' => '0061234567', 'status' => 'bogus'],
+            ],
+        ])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('data.0.status');
+
+    $this->assertDatabaseMissing('rfid_card', ['uid' => 'ZZ.CARD-STATUS']);
 });
 
 it('stores student enrollments with default status', function () {

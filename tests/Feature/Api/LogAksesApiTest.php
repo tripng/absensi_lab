@@ -29,7 +29,7 @@ it('returns health status without authentication', function () {
 });
 
 it('stores a batch with a valid token and seeded rfid_card', function () {
-    $rfidId = DB::table('rfid_card')->value('id');
+    $uid = DB::table('rfid_card')->value('uid');
     $lokasiId = DB::table('lokasi')->value('id');
     $waktuScan = (string) now()->timestamp;
 
@@ -37,7 +37,7 @@ it('stores a batch with a valid token and seeded rfid_card', function () {
         ->postJson('/api/log-akses/batch', [
             'data' => [
                 [
-                    'rfid_id' => $rfidId,
+                    'uid' => $uid,
                     'lokasi_id' => $lokasiId,
                     'jenis' => 'masuk',
                     'waktu_scan' => $waktuScan,
@@ -55,21 +55,21 @@ it('stores a batch with a valid token and seeded rfid_card', function () {
         ]);
 
     $this->assertDatabaseHas('log_akses', [
-        'rfid_id' => $rfidId,
+        'uid' => $uid,
         'lokasi_id' => $lokasiId,
         'jenis' => 'masuk',
         'waktu_scan' => $waktuScan,
     ]);
 });
 
-it('rejects a batch with an unknown rfid_id', function () {
+it('rejects a batch with an unknown uid', function () {
     $lokasiId = DB::table('lokasi')->value('id');
 
     $this->withHeaders(logAksesApiHeaders())
         ->postJson('/api/log-akses/batch', [
             'data' => [
                 [
-                    'rfid_id' => 99999,
+                    'uid' => 'UNKNOWN-CARD',
                     'lokasi_id' => $lokasiId,
                     'jenis' => 'masuk',
                     'waktu_scan' => (string) now()->timestamp,
@@ -79,5 +79,5 @@ it('rejects a batch with an unknown rfid_id', function () {
             ],
         ])
         ->assertStatus(422)
-        ->assertJsonValidationErrors('data.0.rfid_id');
+        ->assertJsonValidationErrors('data.0.uid');
 });

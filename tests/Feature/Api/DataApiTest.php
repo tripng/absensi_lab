@@ -16,7 +16,7 @@ beforeEach(function () {
         'Accept' => 'application/json',
     ];
 
-    $rfidId = DB::table('rfid_card')->value('id');
+    $rfidUid = DB::table('rfid_card')->value('uid');
     $lokasiId = DB::table('lokasi')->value('id');
     $kelasId = DB::table('kelas')->value('id');
     $guruId = DB::table('guru')->value('id');
@@ -24,7 +24,7 @@ beforeEach(function () {
     $ruangId = DB::table('ruang_ajaran')->value('id');
 
     DB::table('log_akses')->insert([
-        'rfid_id' => $rfidId,
+        'uid' => $rfidUid,
         'lokasi_id' => $lokasiId,
         'jenis' => 'masuk',
         'waktu_scan' => (string) now()->timestamp,
@@ -78,8 +78,8 @@ it('returns a non-empty data array for %s', function (string $path, array $field
     'kelas' => ['/api/data/kelas', ['id', 'nama_kelas']],
     'guru' => ['/api/data/guru', ['id', 'nip', 'jabatan']],
     'siswa' => ['/api/data/siswa', ['nisn', 'pengguna_id', 'kelas_id']],
-    'rfid-card' => ['/api/data/rfid-card', ['id', 'uid', 'pengguna_id', 'status']],
-    'log-akses' => ['/api/data/log-akses', ['id', 'rfid_id', 'lokasi_id', 'jenis', 'waktu_scan', 'status']],
+    'rfid-card' => ['/api/data/rfid-card', ['uid', 'nisn', 'status']],
+    'log-akses' => ['/api/data/log-akses', ['id', 'uid', 'lokasi_id', 'jenis', 'waktu_scan', 'status']],
     'mapel' => ['/api/data/mapel', ['id', 'kode_mapel', 'nama_mapel']],
     'ruang-ajaran' => ['/api/data/ruang-ajaran', ['id', 'nama_ruangan']],
     'jadwal-ajaran' => ['/api/data/jadwal-ajaran', ['id', 'hari', 'kelas_id']],
@@ -102,7 +102,9 @@ it('returns pagination meta and eager loaded relations for log akses', function 
         ->assertJsonPath('meta.total', 1)
         ->assertJsonPath('meta.last_page', 1);
 
-    expect($response->json('data.0.rfid_card'))->toHaveKey('pengguna');
+    expect($response->json('data.0.rfid_card'))
+        ->toHaveKeys(['uid', 'nisn', 'status'])
+        ->not->toHaveKey('pengguna');
     expect($response->json('data.0.lokasi'))->toHaveKey('nama_lokasi');
 });
 
