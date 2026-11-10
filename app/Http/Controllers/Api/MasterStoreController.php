@@ -81,7 +81,7 @@ class MasterStoreController extends Controller
      * Store a batch of siswa records.
      *
      * Each new student gets a `pengguna` row (tipe=siswa) and a `siswa` row
-     * sharing the same primary key. Deduplication is by `nisn`: existing NISN
+     * linked through `pengguna_id`. Deduplication is by `nisn`: existing NISN
      * or repeated NISN inside the payload is counted as a duplicate. The
      * optional `kelas` is a `nama_kelas` string; if no match is found the
      * student is stored with a null `kelas_id`.
@@ -149,7 +149,7 @@ class MasterStoreController extends Controller
                     $pengguna = Pengguna::create($penggunaData);
 
                     Siswa::create([
-                        'id' => $pengguna->id,
+                        'pengguna_id' => $pengguna->id,
                         'nisn' => $nisn,
                         'tahun_masuk' => $item['tahun_masuk'],
                         'kelas_id' => isset($item['kelas']) ? ($kelasIds[$item['kelas']] ?? null) : null,
@@ -180,8 +180,8 @@ class MasterStoreController extends Controller
     /**
      * Store a batch of student_enrollments records.
      *
-     * Students, classes, and academic years are accepted as existing IDs.
-     * Deduplication follows the database unique key
+     * Students are accepted as existing NISN strings; classes and academic
+     * years as existing IDs. Deduplication follows the database unique key
      * (student_id, academic_year_id): existing pairs or repeated pairs inside
      * the payload are counted as duplicates and left untouched.
      */

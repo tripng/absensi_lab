@@ -96,7 +96,7 @@ class DataApiController extends Controller
 
         $query = Siswa::query()
             ->with(['pengguna', 'kelas'])
-            ->orderBy('id');
+            ->orderBy('nisn');
 
         $nisn = $request->query('nisn');
         if (is_string($nisn) && $nisn !== '') {

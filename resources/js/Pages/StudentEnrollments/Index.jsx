@@ -94,7 +94,7 @@ export default function StudentEnrollmentsIndex({
                 >
                   <option value="">Semua siswa</option>
                   {students.map((student) => (
-                    <option key={student.id} value={student.id}>
+                    <option key={student.nisn} value={student.nisn}>
                       {student.nama}{student.nisn ? ` — ${student.nisn}` : ''}
                     </option>
                   ))}
@@ -260,7 +260,7 @@ function StudentEnrollmentForm({ editing, students, classes, academicYears, onSu
         >
           <option value="">- pilih siswa -</option>
           {students.map((student) => (
-            <option key={student.id} value={student.id}>
+            <option key={student.nisn} value={student.nisn}>
               {student.nama}{student.nisn ? ` — ${student.nisn}` : ''}
             </option>
           ))}
