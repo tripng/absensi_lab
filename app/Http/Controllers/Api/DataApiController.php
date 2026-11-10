@@ -94,10 +94,16 @@ class DataApiController extends Controller
         $page = is_numeric($page) ? (int) $page : 1;
         $page = max(1, $page);
 
-        $paginator = Siswa::query()
+        $query = Siswa::query()
             ->with(['pengguna', 'kelas'])
-            ->orderBy('id')
-            ->paginate($perPage, ['*'], 'page', $page);
+            ->orderBy('id');
+
+        $nisn = $request->query('nisn');
+        if (is_string($nisn) && $nisn !== '') {
+            $query->where('nisn', $nisn);
+        }
+
+        $paginator = $query->paginate($perPage, ['*'], 'page', $page);
 
         return response()->json([
             'data' => $paginator->items(),
