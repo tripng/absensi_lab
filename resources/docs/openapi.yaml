@@ -13,9 +13,9 @@ info:
       Bearer token Sanctum.
     - Endpoint store bersifat additive (tidak menghapus data) dan memerlukan
       Bearer token Sanctum: `POST /api/kelas`, `POST /api/siswa`,
-      `POST /api/student-enrollments`, dan `POST /api/rfid-card`. Baris yang
-      sudah ada atau duplikat di dalam payload dilaporkan melalui field
-      `duplicates`.
+      `POST /api/guru`, `POST /api/student-enrollments`, dan
+      `POST /api/rfid-card`. Baris yang sudah ada atau duplikat di dalam
+      payload dilaporkan melalui field `duplicates`.
 servers:
   - url: http://localhost:8000
     description: Server lokal
@@ -372,6 +372,77 @@ paths:
                 errors:
                   data.0.nisn:
                     - The data.0.nisn field is required.
+  /api/guru:
+    post:
+      tags:
+        - Store
+      summary: Tambah batch guru
+      description: |
+        Menambahkan sekumpulan guru dalam satu request. Setiap guru baru
+        dibuatkan satu baris `pengguna` (`tipe=guru`) dan satu baris `guru`
+        dengan shared-PK (`guru.id = pengguna.id`). Deduplikasi berdasarkan
+        `nip`: NIP yang sudah ada di database maupun NIP berulang di dalam
+        payload dihitung sebagai `duplicates` dan tidak diubah.
+      operationId: storeGuruBatch
+      security:
+        - sanctum: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - data
+              properties:
+                data:
+                  type: array
+                  minItems: 1
+                  items:
+                    $ref: '#/components/schemas/GuruStoreItem'
+            example:
+              data:
+                - nama: Guru Contoh
+                  nip: '198701012010011007'
+                  jabatan: Guru Matematika
+                  status_aktif: aktif
+      responses:
+        '200':
+          description: Batch diproses
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchResponse'
+              examples:
+                inserted:
+                  summary: Semua record baru
+                  value:
+                    success: true
+                    message: All records inserted successfully.
+                    inserted: 1
+                    duplicates: 0
+                    total_received: 1
+                duplicates:
+                  summary: Semua record sudah ada
+                  value:
+                    success: true
+                    message: All records were duplicates; nothing inserted.
+                    inserted: 0
+                    duplicates: 1
+                    total_received: 1
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '422':
+          description: Validasi gagal atau batch kosong
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorResponse'
+              example:
+                message: The data.0.nip field is required.
+                errors:
+                  data.0.nip:
+                    - The data.0.nip field is required.
   /api/student-enrollments:
     post:
       tags:
@@ -1379,6 +1450,34 @@ components:
           nullable: true
           description: Nama kelas yang dicocokkan ke `kelas.nama_kelas`.
           example: XI.PPL
+        foto_path:
+          type: string
+          nullable: true
+          example: null
+        status_aktif:
+          type: string
+          nullable: true
+          enum:
+            - aktif
+            - nonaktif
+          example: aktif
+    GuruStoreItem:
+      type: object
+      required:
+        - nama
+        - nip
+      properties:
+        nama:
+          type: string
+          example: Guru Contoh
+        nip:
+          type: string
+          description: NIP; dipakai sebagai kunci deduplikasi.
+          example: '198701012010011007'
+        jabatan:
+          type: string
+          nullable: true
+          example: Guru Matematika
         foto_path:
           type: string
           nullable: true

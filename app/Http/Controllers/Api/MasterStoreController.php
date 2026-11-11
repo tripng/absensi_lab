@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreEnrollmentBatch;
+use App\Http\Requests\StoreGuruBatch;
 use App\Http\Requests\StoreKelasBatch;
 use App\Http\Requests\StoreRfidCardBatch;
 use App\Http\Requests\StoreSiswaBatch;
+use App\Models\Guru;
 use App\Models\Kelas;
 use App\Models\Pengguna;
 use App\Models\RfidCard;
@@ -155,6 +157,92 @@ class MasterStoreController extends Controller
                         'nisn' => $nisn,
                         'tahun_masuk' => $item['tahun_masuk'],
                         'kelas_id' => isset($item['kelas']) ? ($kelasIds[$item['kelas']] ?? null) : null,
+                    ]);
+
+                    $inserted++;
+                }
+            }
+        });
+
+        if ($inserted === $total) {
+            $message = 'All records inserted successfully.';
+        } elseif ($inserted > 0) {
+            $message = "$inserted of $total records inserted; $duplicates duplicates skipped.";
+        } else {
+            $message = 'All records were duplicates; nothing inserted.';
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $message,
+            'inserted' => $inserted,
+            'duplicates' => $duplicates,
+            'total_received' => $total,
+        ]);
+    }
+
+    /**
+     * Store a batch of guru records.
+     *
+     * Each new teacher gets a `pengguna` row (tipe=guru) and a `guru` row
+     * sharing its primary key (`guru.id = pengguna.id`, not auto-increment).
+     * Deduplication is by `nip`: existing NIP or a repeated NIP inside the
+     * payload is counted as a duplicate and left untouched.
+     */
+    public function guru(StoreGuruBatch $request): JsonResponse
+    {
+        $data = $request->validated()['data'];
+        $total = count($data);
+
+        if ($total === 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Empty batch — no records to insert.',
+                'inserted' => 0,
+                'duplicates' => 0,
+                'total_received' => 0,
+            ], 422);
+        }
+
+        $existingNips = Guru::query()
+            ->whereIn('nip', collect($data)->pluck('nip')->unique()->all())
+            ->pluck('nip')
+            ->flip()
+            ->all();
+
+        $seenNips = [];
+        $inserted = 0;
+        $duplicates = 0;
+
+        DB::transaction(function () use ($data, &$existingNips, &$seenNips, &$inserted, &$duplicates) {
+            foreach (array_chunk($data, 500) as $chunk) {
+                foreach ($chunk as $item) {
+                    $nip = $item['nip'];
+
+                    if (isset($existingNips[$nip]) || isset($seenNips[$nip])) {
+                        $duplicates++;
+
+                        continue;
+                    }
+
+                    $seenNips[$nip] = true;
+
+                    $penggunaData = [
+                        'tipe' => 'guru',
+                        'nama' => $item['nama'],
+                        'foto_path' => $item['foto_path'] ?? null,
+                    ];
+
+                    if (isset($item['status_aktif'])) {
+                        $penggunaData['status_aktif'] = $item['status_aktif'];
+                    }
+
+                    $pengguna = Pengguna::create($penggunaData);
+
+                    Guru::create([
+                        'id' => $pengguna->id,
+                        'nip' => $nip,
+                        'jabatan' => $item['jabatan'] ?? null,
                     ]);
 
                     $inserted++;
