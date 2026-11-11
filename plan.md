@@ -1,110 +1,64 @@
-# Rekey database: primary key `rfid_card` menjadi `uid` + store API kartu
+# Store API `POST /api/guru` — tambah guru dari sumber eksternal
 
 ## 1. Tujuan
 
-Mengubah identitas fisik tabel `rfid_card` dari PK `id` int menjadi **PK `uid` (string)**, mengganti kolom `pengguna_id` dengan **kolom pemilik `nisn`** yang berisi `nisn` (kartu siswa) atau `nip` (kartu guru) — pilihan user "rombak penuh": kolom `id` dihapus, dan karena `log_akses.rfid_id` FK ke `rfid_card.id` (plus unique `scan_unik` dan kontrak ingest `POST /api/log-akses/batch` yang menerima `rfid_id` int), `log_akses` ikut berubah menjadi **kunci `uid` (string, FK ke `rfid_card.uid`, backfill otomatis)**. Di atas bentuk baru itu, dibuat **store API** `POST /api/rfid-card` dengan pola batch yang sudah bermutu, resepnya sama punya `POST /api/kelas`: payload `data[]`, insert transaksional, dedup by unique key, respons `{inserted, duplicates, total_received}`. Perubahan lewat satu migration baru per preseden AGENT.md #2 (migration lama tidak disentuh), tanpa dependency baru. Guru tetap didukung penuh: seeder kartu guru `DEV-RFID-0001`, fitur "Kartu Tamu" di AbsensiController, panel tamu, dan view `v_scan_lookup` semua tetap hidup via kolom pemilik `nisn`-or-`nip`.
+Menambahkan endpoint terautentikasi Sanctum `POST /api/guru` untuk store (tambah) batch data guru dari sumber eksternal, melengkapi keluarga store API yang sudah ada (`/api/kelas`, `/api/siswa`, `/api/student-enrollments`, `/api/rfid-card`). Pola mengikuti method `siswa()` di `MasterStoreController` secara persis: payload `{"data":[…items]}`, insert di-transact-kan per chunk 500, setiap item baru membuat pasangan **`pengguna` (`tipe=guru`) + `guru` dengan shared-PK** (`guru.id = pengguna.id` — satu-satunya cara, karena PK `guru` bukan auto-increment dan shared dengan `pengguna`), dedup by `nip` (sudah unique di DB), dan respons `{success, message, inserted, duplicates, total_received}`. Tidak ada perubahan skema, tidak ada dependency baru: `pengguna` menerima `nama`, `foto_path`, `status_aktif` dan `guru` menerima `nip` (unique), `jabatan` (nullable) — semua kolom dan tabelnya sudah ada. Endpoint web CRUD guru yang sudah hidup di `MasterDataController` tidak disentuh.
 
 ## 2. Keputusan yang dikunci
 
-1. **Rombak penuh (diputus user):** `rfid_card.id` **dihapus**; PK baru = `uid` → `varchar(50)` NOT NULL (dev seed `DEV-RFID-0001` = 12 char; 50 ruang aman); unique index lama pada `uid` dilepas dan digantikan PK.
-2. **`rfid_card.nisn` dipertahankan sebagai kolom pemilik (diputus user: "kolom pemilik nisn or nip").** Nama kolom mengikuti tugas (`pengguna_id` → `nisn`); untuk kartu guru isinya `nip` guru — validasi dan lookup sebagai akibat hanya bisa di level aplikasi, karena MySQL tidak punya FK polymorph. `nisn` nullable (kartu boleh belum terdaftar ke orang mana pun).
-3. **Backfill migration:** kolom `nisn` diisi dari pemilik lama — `COALESCE(siswa.nisn, guru.nip)` di-resolve dari `pengguna_id` saat kolom masih ada. Data dev nyata tidak membutuhkan SQL manual.
-4. **`log_akses` ikut kunci `uid` (diputus: rombak penuh):**
-   - kolom `log_akses.rfid_id` (int) di-rename/ubah jadi **`uid` varchar(50)**, di-backfill dari `rfid_card.uid` (join via id lama sebelum di-drop);
-   - unique `scan_unik` jadi `(uid, lokasi_id, waktu_scan)` — arti "satu scan unik per kartu lokasi waktu" tidak berubah;
-   - FK baru `log_akses.uid → rfid_card.uid` cascade;
-   - **kontrak ingest `POST /api/log-akses/batch` berubah**: payload item `rfid_id` → `uid` (breaking ke aplikasi scanner eksternal — sengaja, konsekuensi rombak penuh);
-   - PK `log_akses.id` sendiri **tetap** int AI (tabel log event saat ini tidak berubah identitasnya); urutan endpoint `GET /api/data/log-akses` (`id` menurun) tidak berubah.
-5. **View `v_scan_lookup` direkonstruksi**: `LEFT JOIN rfid_card r ON r.nisn = COALESCE(s.nisn, g.nip)` — kartu tetap bisa dicari dari kartunya sembarang sangatnya (pengguna dapat nisn/nip via join siswa/guru yang dipertahankan); kolom keluaran view tidak berubah (`pengguna_id` tetap dari `p.id`, `uid`, `nisn`, `nip`, …).
-6. **Store API `POST /api/rfid-card`** (auth:sanctum): payload `{"data":[{"uid":"…","nisn":"…"}]}` — `uid` required string; `nisn` optional string yang HARUS cocok `siswa.nisn` ATAU `guru.nip` (validasi app-level, mismatch = 422); `status` optional `Rule::in` (`aktif|hilang|nonaktif`, default `aktif`); `tanggal_terdaftar` optional. Kartu tanpa pemilik (`nisn` kosong) diizinkan — kartu baru yang menunggu registrasi. Semantik tambah-murni + dedup (sama dengan store API lain): duplicate bila `uid` sudah ada di DB atau diulang dalam payload — dihitung, bukan error; batch 500/transaksi; respons persis `{inserted, duplicates, total_received}`.
-7. **Rangkaian model**: `RfidCard` PK `uid` (`$keyType='string'`, `$incrementing=false`; fillable `uid`, `nisn`, `status`, `tanggal_terdaftar`; relation `pengguna()` Dihapus — polymorph tidak ada bentuk Eloquent-nya); `LogAkses.rfidCard()` → `belongsTo(RfidCard, 'uid', 'uid')`.
-8. **Konsumen join di-downgrade**: `DataController` dan `AbsensiController` yang mengambil `p.tipe/p.nama/p.foto_path` via join `pengguna p ON p.id = r.pengguna_id` sekarang ambil dari `v_scan_lookup` (kolomnya tersedia di view lewat join siswa/guru); penghitungan "Kartu Siswa/Kartu Tamu" join `siswa.s.nisn = r.nisn` / `guru.g.nip = r.nisn`.
-9. **Batasan skema dibaca preseden tugas kemarin** (diputus user): migration lama tabu, migration baru diizinkan. `down()` mengembalikan struktur lengkap (kolom id baru, relasi via kolom nisn/pemilik-backfill), **tetapi nilai `rfid_card.id` historis tidak dapat dipulihkan** — down meregenerasi id sekuensial; data yang masuk setelah up() tidak dipulihkan hubungannya dengan int lama.
-10. **Test lama merah sementara di way** — commit 1–2 membuat `LogAksesApiTest`/`DataApiTest` gagal sampai commit 4 (interim merah sengaja: re-key breaking by nature, sama dengan pola tugas siswa yang sudah disetujui). Verifikasi per commit pakai migrate + tinker; "green" penuh klaim di akhir.
+1. **Nama endpoint & posisi**: `POST /api/guru` di grup `auth:sanctum` di `routes/api.php`, method baru `guru()` di `MasterStoreController` — mirror persis `/api/siswa`. Tag spec "Store".
+2. **Semantik store = tambah murni** (additive), bukan upsert: baris `nip` yang sudah ada atau diulang dalam payload dihitung `duplicates` dan dibiarkan; tidak ada update/delete satu baris pun.
+3. **Dedup key = `nip`** (sudah unique index di DB). Duplikat `nip` di dalam payload: kemunculan pertama disimpan, sisanya dihitung duplicate. Dedup pra-ada via satu query `whereIn('nip', …)`.
+4. **Bentuk item payload**: `{"nama", "nip", "jabatan?", "foto_path?", "status_aktif?"}` — `nama`, `nip` required; `jabatan` & `foto_path` nullable; `status_aktif` optional enum `aktif|nonaktif` (default DB `aktif`). Nilai di luar enum → `422`.
+5. **Setiap item baru → pasangan baris**: `Pengguna::create(['tipe'=>'guru', …])` dulu, lalu `Guru::create(['id'=>$pengguna->id, 'nip'=>…, 'jabatan'=>…])` — pola identik `MasterDataController::store` (web) dan `MasterStoreController::siswa()` (API), dan satu-satunya yang benar tanpa mengubah skema (PK `guru` shared, bukan AI).
+6. **Respons & batch**: chunk 500, satu transaksi per request; empty batch → `422` seperti method lain; respons `{success, message, inserted, duplicates, total_received}` dengan message tiga rasa (semua masuk / sebagian / semua duplikat).
+7. **`openapi.yaml` sinkron di commit yang sama dengan route** — guard `OpenApiDocsTest` membandingkan route terdaftar ↔ spec; route tanpa entri spec membuat suite gagal.
 
 ## 3. File yang boleh diubah / dibuat
 
 | Aksi | File |
 |---|---|
-| buat | `database/migrations/2026_11_10_000003_rekey_rfid_card_to_uid.php` — up() + down() (backfill nisn, rename log_akses.rfid_id → uid, drop id, PK uid, FK baru, rekonstruksi `v_scan_lookup`) |
-| ubah | `app/Models/RfidCard.php` — PK uid, hapus relation pengguna, fillable baru |
-| ubah | `app/Models/LogAkses.php` — relation `rfidCard()` pakai uid |
-| buat | `app/Http/Requests/StoreRfidCardBatch.php` — validasi payload store |
-| ubah | `app/Http/Requests/StoreLogAksesBatch.php` — `data.*.rfid_id` → `data.*.uid` (string, `exists:rfid_card,uid`) |
-| ubah | `app/Http/Controllers/Api/LogAksesController.php` — `storeBatch` pakaitan uid (docblock, dedup combo, insert) |
-| ubah | `app/Http/Controllers/Api/DataApiController.php` — method `rfidCard()` saja (orderBy uid; row tidak lagi punya id/pengguna_id) |
-| ubah | `app/Http/Controllers/Api/MasterStoreController.php` — TAMBAH method `rfidCard()` (method siswa/kelas/enrollments tidak diubah) |
-| ubah | `app/Http/Controllers/DataController.php` — 2 join `r.id = la.rfid_id` → `r.uid = la.uid`; join `pengguna` via rfid dilepas (kolom dari `v_scan_lookup`) |
-| ubah | `app/Http/Controllers/AbsensiController.php` — join + stat kartu sama |
-| ubah | `routes/api.php` — 1 route `POST /api/rfid-card` di grup sanctum (rute lain tetap) |
-| ubah | `database/seeders/MasterTablesSeeder.php` — insert rfid_card pakaitan `nisn` = nip guru (shared-pk pengguna id tidak ada lagi) |
-| ubah | `tests/Feature/Api/LogAksesApiTest.php` — payload `rfid_id` → `uid` string |
-| ubah | `tests/Feature/Api/DataApiTest.php` — field antisipasi `rfid-card` (`uid`,`nisn`,`status`) & log-akses-relasi |
-| ubah | `tests/Feature/Api/StoreApiTest.php` — tambah kasus store rfid-card (sukses, duplikat, 422 nisn yang tidak cocok, 401) |
-| ubah | `resources/docs/openapi.yaml` — `/api/log-akses/batch` payload uid, `/api/data/rfid-card` & `/api/data/log-akses` bentuk baru, path `/api/rfid-card` lengkap |
+| ubah | `app/Http/Controllers/Api/MasterStoreController.php` — TAMBAH method `guru()` saja; method lain tidak disentuh |
+| buat | `app/Http/Requests/StoreGuruBatch.php` — pola `StoreSiswaBatch` |
+| ubah | `routes/api.php` — 1 route `POST /api/guru` di grup sanctum |
+| ubah | `tests/Feature/Api/StoreApiTest.php` — tambah kasus guru |
+| ubah | `resources/docs/openapi.yaml` — path `/api/guru` (+ bump versi di commit docs) |
 | ubah | `plan.md` (root) — checklist progres saat implementasi |
 
 ## 4. File yang TIDAK boleh diubah
 
 - `composer.json`, `package.json` (aturan keras AGENT.md)
-- **Seluruh migration yang sudah ada** (termasuk rekey siswa kemarin) — hanya ditambah lewat file baru
-- Model lain (`Siswa`, `Pengguna`, `StudentEnrollment`, `Guru`, `Kelas`, `AcademicYear`, dst.) — bentuk tabel siswa/guru/pengguna tidak berubah di tugas ini
-- Controller yang tidak disebut di kolom `boleh` di atas: `MasterDataController`, `StudentEnrollmentController`, `AuthTokenController`, dan method `kelas()`/`siswa()`/`enrollments()` di `MasterStoreController`
-- FormRequest lain (`StoreKelasBatch`, `StoreSiswaBatch`, `StoreEnrollmentBatch`, `IssueAppTokenRequest`)
-- `database/seeders/` selain `MasterTablesSeeder.php`
-- `resources/js/**` (frontend tidak menyentuh kolom rfid — pemetaan kartu ditangani sisi server), `public/build/**`, `strapi/**`
-- `config/**`, `.env*`, `routes/web.php` (rute API lain tetap)
-- test lain: `DataApiSiswaQueryTest`, `StudentEnrollmentTest`, `AuthTokenTest`, `OpenApiDocsTest`, `ManagementClassTest`, `MasterDataBugFixTest`, `MasterDataTest` — harus hijau tanpa edit
-- Data nyata MySQL dev — hanya tidiubah lewat backfill migration yang dikontrol
+- Seluruh `database/migrations/**`, `database/seeders/**` — skema & seed tidak tersentuh (tidak diperlukan)
+- `app/Models/**` — fillable `Guru`/`Pengguna` sudah cukup
+- `app/Http/Controllers/MasterDataController.php` (CRUD web guru) dan semua controller lain: `DataApiController`, `StudentEnrollmentController`, `LogAksesController`, `AuthTokenController`; serta method `kelas()`/`siswa()`/`rfidCard()`/`enrollments()` di `MasterStoreController`
+- FormRequest lain (`StoreKelasBatch`, `StoreSiswaBatch`, `StoreEnrollmentBatch`, `StoreRfidCardBatch`, `StoreLogAksesBatch`, `IssueAppTokenRequest`)
+- `routes/web.php`, `config/**`, `.env*`, `resources/js/**`, `public/build/**`, `strapi/**`
+- Test lain selain `StoreApiTest.php` (termasuk `OpenApiDocsTest` — guard, `DataApiTest` — field guru GET tidak berubah, `LogAksesApiTest`, `DataApiSiswaQueryTest`, `StudentEnrollmentTest`, `MasterDataTest`, `ManagementClassTest`, `MasterDataBugFixTest`) — wajib hijau tanpa edit
 
 ## 5. Tugas atomik (masing-masing satu commit, maks 6)
 
-- [x] 1. **feat(db): rekey rfid_card ke uid + log_akses ikut uid** — migration baru (urutan up: drop FK `log_akses_rfid_id_foreign`; add+backfill `rfid_card.nisn`; alter/backfill/rename `log_akses.rfid_id` → `uid`; drop id + PK lama, alter uid → varchar(50), PK uid; FK baru `log_akses.uid → rfid_card.uid`; rekonstruksi view) + down() yang memulihkan struktur (id baru sekuensial, pengguna_id di-backfill dari siswa/guru) + model `RfidCard` & `LogAkses`. Verifikasi commit: `php artisan migrate` (dev) + `php artisan migrate:fresh --seed` + tinker (§6). Test interim merah — normal.
-- [x] 2. **feat(api): konsumen mengikuti bentuk baru** — `LogAksesController::storeBatch` (payload `uid`), `StoreLogAksesBatch`, `DataApiController::rfidCard()` (orderBy uid), `DataController` & `AbsensiController` (join baru, kartu siswa/tamu hitung via siswa/guru nisn/nip), `MasterTablesSeeder`. Verifikasi: migrate + tinker, masih merah test lama.
-- [x] 3. **feat(api): POST /api/rfid-card** — `MasterStoreController::rfidCard()` + `StoreRfidCardBatch` + route (`auth:sanctum`) + entri spec `/api/rfid-card` di `openapi.yaml` **di commit yang sama** (guard `OpenApiDocsTest` harus punya kebersamaan spec↔route). Verifikasi: `php artisan test --filter=OpenApiDocsTest` tetap hijau.
-- [x] 4. **test(api): realign & cakup** — `LogAksesApiTest` (payload uid, unknown uid 422), `DataApiTest` (field baru), `StoreApiTest` (kasus store rfid: insert sukses, duplicate pre-existing & dalam-payload, 422 nisn tak cocok siswa maupun guru, 422 status invalid, 401 tanpa token). Verifikasi commit: **suite penuh hijau** (baseline 119 test / 759 assertions + tambahan).
-- [x] 5. **docs(api): openapi.yaml lengkap** — lengkapi `/api/log-akses/batch`, `/api/data/rfid-card`, `/api/data/log-akses`, contoh response; bump `info.version` satu minor. Verifikasi: `php artisan test --filter=OpenApiDocsTest`.
-- [x] 6. **docs(plan): tutup checklist** — centang progres di `plan.md` + catat hasil verifikasi penuh (migrate, suite, e2e curl).
+- [x] 1. **feat(api): POST /api/guru** — `MasterStoreController::guru()` + `StoreGuruBatch` + route + entri spec `/api/guru` (minimal: summary, request schema, response 200/422/401). Verifikasi commit: `php artisan test --filter=OpenApiDocsTest` tetap hijau; suite penuh hijau (endpoint baru belum punya test, tidak menyentuh perilaku lama).
+- [x] 2. **test(api): StoreApiTest kasus guru** — cakup: insert 1 item → pasangan `pengguna(tipe=guru)`+`guru` dengan id sama, `nip` benar, `jabatan`/`foto_path`/`status_aktif` tersimpan; `nip` pra-ada (seed) dihitung duplicate; `nip` duplikat dalam payload → 1 inserted + 1 duplicates; payload tanpa `nip`/`nama` → `422` dan tidak ada baris tersisa; `status_aktif` invalid → `422`; tanpa token → `401`. Verifikasi commit: **suite penuh hijau** (baseline 124 test / 779 assertions + kasus baru).
+- [x] 3. **docs(api): versi & contoh** — bump `info.version` 1.5.0 → 1.6.0; lengkapi path `/api/guru` (deskripsi dedup by nip, contoh request/response termasuk kasus duplikat, referensi error 422/401). Verifikasi: `php artisan test --filter=OpenApiDocsTest`.
+- [x] 4. **docs(plan): tutup checklist** — centang progres di `plan.md` root + catat hasil verifikasi.
 
 ## 6. Tugas verifikasi (perintah persisnya)
 
 ```bash
-# 0. Negatif-cek: migration lama benar-benar tidak disentuh
-git status --short database/migrations/   # hanya file baru 2026_11_10_000003_* yang menambah
-
-# 1. Migration — up & down pada DB dev
-php artisan config:clear
-php artisan migrate                            # data dev nyata; backfill nisn dan log_akses.uid harus lengkap
-php artisan migrate:fresh --seed               # jalur sejak nol + seeder bentuk baru
-
-# 1b. rollback round-trip (struktur kembali; id dio-backfill sekuensial)
-php artisan migrate:rollback --step=1 && php artisan migrate
-
-# 1c. Tinker — bentuk skema & data
-php artisan tinker --execute="
-  echo json_encode(Illuminate\Support\Facades\Schema::getIndexes('rfid_card')).PHP_EOL;
-  echo 'rfid='.App\Models\RfidCard::count().' nisn-terisi='.App\Models\RfidCard::whereNotNull('nisn')->count()
-    .' / log='.App\Models\LogAkses::count().PHP_EOL;
-"
-
-# 2. Style
+# 1. Style
 ./vendor/bin/pint --test \
-  database/migrations/2026_11_10_000003_rekey_rfid_card_to_uid.php \
-  app/Models/RfidCard.php app/Models/LogAkses.php \
-  app/Http/Requests/StoreRfidCardBatch.php app/Http/Requests/StoreLogAksesBatch.php \
-  app/Http/Controllers/Api/LogAksesController.php \
-  app/Http/Controllers/Api/DataApiController.php \
   app/Http/Controllers/Api/MasterStoreController.php \
-  app/Http/Controllers/DataController.php app/Http/Controllers/AbsensiController.php \
-  tests/Feature/Api/LogAksesApiTest.php tests/Feature/Api/DataApiTest.php tests/Feature/Api/StoreApiTest.php
+  app/Http/Requests/StoreGuruBatch.php \
+  tests/Feature/Api/StoreApiTest.php
 
-# 3. Suite penuh + guard spec↔route
-php artisan test
+# 2. Test fitur + guard spec↔route
+php artisan test --filter=StoreApiTest
 php artisan test --filter=OpenApiDocsTest
 
-# 4. Frontend TIDAK DIJALANKAN — resources/js tidak diubah di tugas ini (lihat §4)
+# 3. Suite penuh (baseline: 124 test / 779 assertions tetap hijau, tanpa test lain disentuh)
+php artisan test
 
-# 5. End-to-end (server hidup; token diambil ulang karena migrate:fresh menghapus token lama)
+# 4. End-to-end (server hidup; token diambil ulang karena migrate:fresh menghapus token lama)
 php artisan serve
 
 TOKEN=$(curl -s -X POST http://127.0.0.1:8000/api/auth/token \
@@ -112,67 +66,57 @@ TOKEN=$(curl -s -X POST http://127.0.0.1:8000/api/auth/token \
   -d '{"username":"api","password":"apiMAN1kota"}' \
   | php -r 'echo json_decode(stream_get_contents(STDIN), true)["token"];')
 
-# 5a. GET rfid-card — row kini uid/nisn tanpa id/pengguna_id
-curl -s "http://127.0.0.1:8000/api/data/rfid-card" -H "Authorization: Bearer $TOKEN" \
-  | php -r '$r=json_decode(stream_get_contents(STDIN),true); foreach(array_slice($r["data"],0,3) as $x) echo $x["uid"]." nisn-or-nip=".var_export($x["nisn"],true).PHP_EOL;'
-
-# 5b. Store kartu baru (pemilik siswa) → dipakai lagi ke ingest log
-curl -s -X POST http://127.0.0.1:8000/api/rfid-card \
+# 4a. Insert guru baru → pasangan pengguna+guru
+curl -s -X POST http://127.0.0.1:8000/api/guru \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"data":[{"uid":"A1B2C3D4","nisn":"0061234567"}]}'
+  -d '{"data":[{"nama":"Guru Contoh","nip":"198701012010011007","jabatan":"Guru Matematika","status_aktif":"aktif"}]}'
+# → {"success":true,"inserted":1,"duplicates":0,"total_received":1}
 
-# 5c. Ingest log_akses PAKAI UID (bukan int) → inserted=1
-curl -s -X POST http://127.0.0.1:8000/api/log-akses/batch \
+# 4b. Kirim ulang payload yang sama → duplicates == 1
+curl -s -X POST http://127.0.0.1:8000/api/guru \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d "{\"data\":[{\"uid\":\"A1B2C3D4\",\"lokasi_id\":1,\"jenis\":\"masuk\",\"waktu_scan\":\"$(date +%s)\",\"status\":\"berhasil\"}]}"
+  -d '{"data":[{"nama":"Guru Contoh","nip":"198701012010011007"}]}'
 
-# 5d. Hitung akhir via tinker: kartu A1B2C3D4 punya log; kartu guru seed milik nip yang valid
+# 4c. Guru baru terlihat di GET data API lama
+curl -s "http://127.0.0.1:8000/api/data/guru" -H "Authorization: Bearer $TOKEN" \
+  | php -r '$r=json_decode(stream_get_contents(STDIN),true); foreach($r["data"] as $x) echo $x["nip"]." / ".($x["pengguna"]["nama"] ?? "?").PHP_EOL;'
+
+# 5. Integritas pasangan via tinker
 php artisan tinker --execute="
-  echo 'kartu='.App\Models\RfidCard::count()
-    .' log-keyed-uid='.DB::table('log_akses')->where('uid','A1B2C3D4')->count()
-    .' guru-pemilik='.App\Models\RfidCard::whereIn('nisn', App\Models\Guru::pluck('nip'))->count().PHP_EOL;"
+  \$g = App\Models\Guru::where('nip','198701012010011007')->first();
+  echo 'guru id='.\$g->id.' pengguna='.\$g->pengguna->id.' tipe='.\$g->pengguna->tipe.' nama='.\$g->pengguna->nama.PHP_EOL;"
 ```
 
 ## 7. Di luar cakupan
 
-- Struktur/relasi `pengguna`, `siswa`, `guru`, `student_enrollments` (bentuk rekey siswa kemarin) — kartu hanya di-backfill dari bentuk existing, tanpa mengubah satu pun tabel master
-- Modifikasi endpoint store `kelas`/`siswa`/`student-enrollments` yang sudah ada, atau endpoint auth/health
-- Registrasi kartu via UI (frontend), atau ops "ubah pemilik kartu" (tidak ada patch endpoint)
-- Historis pull-down value rfid_card.id lama — tidak dipulihkan di `down()` (id regenerasi)
-- Frontend React seluruhnya, `resources/js/**`, `strapi/**`
-- Pembersihan data manual di DB nyata di luar backfill migration
-- Cursor-based pagination, index tambahan di luar yang migration butuhkan
+- Upsert/patch/hapus guru atau pengguna mana pun (murni tambah + dedup)
+- Store `academic_years`, `log_akses`, `pengguna` umum, `jadwal*`, `mapel` (endpoint lain bukan tugas ini)
+- CRUD web guru (`MasterDataController`) — sudah ada dan tidak disentuh
+- Ekspansi kolom payload (mis. mapel yang diajar) — data relasional mapel/guru out of scope
+- Frontend React, `strapi/**`, perubahan skema/migration/dependency apa pun
+- Perubahan endpoint GET mana pun, auth token, atau endpoint store yang sudah ada
 
 ## 8. Pertanyaan terbuka (jangan ditebak)
 
-1. **Nama kolom pemilik `nisn` menampung `nip` untuk kartu guru** — nama jujur lebih baik tapi terpisah, tugas menyebut "pengguna_id → nisn" dan kamu memilih kolom tunggal nisn-or-nip, jadi nama `nisn` dibaca. Kalau mau diganti (`kunci_pemilik`) sampaikan sebelum tugas 1 jalan.
-2. **Konsumen eksternal `/api/log-akses/batch`** — kontrak kirim `rfid_id` int ganti `uid` string (breaking). Kapan scanner app siap berpindah? Ada jendela kompatibilitas (terima dua-duanya sementara) yang diinginkan?
-3. **Panjang `varchar`**: `uid varchar(50)`, `nisn varchar(20)` — ok atau ingin pas الوزared lain?
-4. **Kartu tanpa pemilik (`nisn` null) diizinkan** di store API — atau business rule melarang? dipilih melayani kartu belum registrasi; bisa diubah bila ada aturan.
-5. **Data dev nyata**: `log_akses` rows existing di-backfill dari kartu yang VALID (fk konsisten); baris log yang menunjuk kartu hilang tak seharusnya ada (FK lama menjamin). Konfirmasi bahwa DB dev sehat — atau `migrate:fresh --seed` dianggap opsional.
+1. **Contoh JSON asli dari sumber** — kunci field di Keputusan #4 (`nama`, `nip`, `jabatan`, `foto_path`, `status_aktif`) asumsi dari pola `siswa`; sumber tidak punya contoh payload yang bisa saya baca.
+2. **`nip` selalu dikirim dan unik?** Dedup mengandalkan unique index `nip`; kalau sumber pernah kirim guru tanpa nip, item itu akan `422` — diperbolehkan nip kosong atau memang wajib?
+3. **`jabatan` & `foto_path` boleh kosong?** dianggap nullable; konfirmasi bila sumber selalu mengirimkannya.
+4. **`status_aktif` dua nilai (`aktif|nonaktif`)** dianggap cukup — ada status lain dari sumber?
 
-## 9. Hasil verifikasi penuh (tugas #6)
+## 9. Hasil verifikasi (tugas #4)
 
-Dijalankan pada 2026-11-10 di DB dev `absensi_lab`.
+Dijalankan pada 2026-11-11 di DB dev `absensi_lab`.
 
-- **Migration lama tidak disentuh**: `git status --short database/migrations/` bersih; satu-satunya migration baru adalah `2026_11_10_000003_rekey_rfid_card_to_uid.php`.
-- **`php artisan config:clear`** → `INFO Configuration cache cleared successfully.`
-- **`php artisan migrate`** → `INFO Nothing to migrate.`
-- **`php artisan migrate:fresh --seed`** → seluruh migration + `MasterTablesSeeder` & `StudentEnrollmentSeeder` sukses.
-- **Rollback round-trip** → `migrate:rollback --step=1` menjalankan `2026_11_10_000003_rekey_rfid_card_to_uid` (108 ms), lalu `migrate` menjalankannya kembali (104 ms).
-- **Tinker skema/data**:
-  ```
-  [{"name":"primary","columns":["uid"],"type":"btree","unique":true,"primary":true},
-   {"name":"rfid_card_status_index","columns":["status"],"type":"btree","unique":false,"primary":false}]
-  rfid=1 nisn-terisi=1 / log=0
-  ```
-- **`pint --test`** pada semua file yang diubah → `{"tool":"pint","result":"passed"}`.
-- **Suite penuh (`php artisan test`)** → `124 passed (779 assertions)`, durasi 3.48s.
-- **Guard OpenAPI (`php artisan test --filter=OpenApiDocsTest`)** → `3 passed (52 assertions)`, durasi 0.98s.
+- **File yang berubah vs base `3797a6c`**: hanya `app/Http/Controllers/Api/MasterStoreController.php`, `app/Http/Requests/StoreGuruBatch.php`, `routes/api.php`, `tests/Feature/Api/StoreApiTest.php`, `resources/docs/openapi.yaml` (+ `plan.md` di commit ini). `database/migrations/`, `database/seeders/`, dan `app/Models/` bersih — tidak disentuh.
+- **`pint --test`** pada controller + request + test → `{"tool":"pint","result":"passed"}`.
+- **`php artisan test --filter=StoreApiTest`** → `24 passed (86 assertions)`, durasi 1.27s.
+- **`php artisan test --filter=OpenApiDocsTest`** → `3 passed (54 assertions)`, durasi 1.02s.
+- **Suite penuh (`php artisan test`)** → `130 passed (807 assertions)`, durasi 3.52s (setelah test guru) dan 3.91s (setelah docs; docs-only tidak mengubah hasil).
+- **Validasi YAML OpenAPI** → `yaml ok, version 1.6.0 paths 23`; seluruh schema ref valid; contoh 200 `inserted/partial/duplicates`; contoh 422 `missingField/invalidStatus/emptyBatch`; 401 ada.
 - **E2E curl** (server `127.0.0.1:8000`, token baru dari `POST /api/auth/token`):
-  - `GET /api/data/rfid-card` → `DEV-RFID-0001 nisn-or-nip='198001012005011001'` (baris tanpa `id`/`pengguna_id`).
-  - `POST /api/rfid-card` `{"data":[{"uid":"A1B2C3D4","nisn":"0061234567"}]}` → `{"success":true,"message":"All records inserted successfully.","inserted":1,"duplicates":0,"total_received":1}`.
-  - `POST /api/log-akses/batch` dengan `uid` → `{"success":true,"message":"All records inserted successfully.","inserted":1,"duplicates":0,"total_received":1}`.
-  - Tinker akhir → `kartu=2 log-keyed-uid=1 guru-pemilik=1`.
+  - `POST /api/guru` insert → `{"success":true,"message":"All records inserted successfully.","inserted":1,"duplicates":0,"total_received":1}`.
+  - kirim ulang payload sama → `{"success":true,"message":"All records were duplicates; nothing inserted.","inserted":0,"duplicates":1,"total_received":1}`.
+  - `GET /api/data/guru` menampilkan `198701012010011007 / Guru Contoh` di samping 5 guru seed.
+  - Tinker → `guru id=8 pengguna=8 tipe=guru nama=Guru Contoh` (shared-PK terbukti).
 
-Status: seluruh 6 tugas atomik selesai dan hijau.
+Status: seluruh 4 tugas atomik selesai dan hijau.
