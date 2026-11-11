@@ -1,122 +1,147 @@
-# Store API `POST /api/guru` — tambah guru dari sumber eksternal
+# Perbaikan: store guru harus selalu menambah baris `pengguna` (seperti api siswa)
 
 ## 1. Tujuan
 
-Menambahkan endpoint terautentikasi Sanctum `POST /api/guru` untuk store (tambah) batch data guru dari sumber eksternal, melengkapi keluarga store API yang sudah ada (`/api/kelas`, `/api/siswa`, `/api/student-enrollments`, `/api/rfid-card`). Pola mengikuti method `siswa()` di `MasterStoreController` secara persis: payload `{"data":[…items]}`, insert di-transact-kan per chunk 500, setiap item baru membuat pasangan **`pengguna` (`tipe=guru`) + `guru` dengan shared-PK** (`guru.id = pengguna.id` — satu-satunya cara, karena PK `guru` bukan auto-increment dan shared dengan `pengguna`), dedup by `nip` (sudah unique di DB), dan respons `{success, message, inserted, duplicates, total_received}`. Tidak ada perubahan skema, tidak ada dependency baru: `pengguna` menerima `nama`, `foto_path`, `status_aktif` dan `guru` menerima `nip` (unique), `jabatan` (nullable) — semua kolom dan tabelnya sudah ada. Endpoint web CRUD guru yang sudah hidup di `MasterDataController` tidak disentuh.
+Menjamin setiap item yang masuk lewat `POST /api/guru` menambah **pasangan baris lengkap**: satu `pengguna` (`tipe=guru`, berisi `nama`, `foto_path`, `status_aktif`) dan satu `guru` (`nip`, `jabatan`, shared-PK `guru.id = pengguna.id`) — semantik yang sama dengan `POST /api/siswa`. Namun hasil pemeriksaan (commit `85b559c`, test `StoreApiTest` 24/86 hijau, DB dev 7 guru ↔ 7 `pengguna(tipe=guru)` dengan nol orphan) menunjukkan **perilaku itu sudah ada di kode dan teruji**, sehingga tugas nyatanya adalah *diagnosis-pertama*: mereproduksi persis skenario yang kamu alami, menemukan di mana pengamatan "pengguna tidak ditambah" meleset (kandidat: server lama yang belum me-restart kode, nip yang sudah terdaftar sehingga dihitung `duplicates` dan memang sengaja tidak dibuatkan baris, atau observasi lewat panel/tabel lain), dan **baru memperbaiki kode bila reproduksi membuktikan ada bug nyata**. Tanpa dependency baru, tanpa perubahan skema.
 
 ## 2. Keputusan yang dikunci
 
-1. **Nama endpoint & posisi**: `POST /api/guru` di grup `auth:sanctum` di `routes/api.php`, method baru `guru()` di `MasterStoreController` — mirror persis `/api/siswa`. Tag spec "Store".
-2. **Semantik store = tambah murni** (additive), bukan upsert: baris `nip` yang sudah ada atau diulang dalam payload dihitung `duplicates` dan dibiarkan; tidak ada update/delete satu baris pun.
-3. **Dedup key = `nip`** (sudah unique index di DB). Duplikat `nip` di dalam payload: kemunculan pertama disimpan, sisanya dihitung duplicate. Dedup pra-ada via satu query `whereIn('nip', …)`.
-4. **Bentuk item payload**: `{"nama", "nip", "jabatan?", "foto_path?", "status_aktif?"}` — `nama`, `nip` required; `jabatan` & `foto_path` nullable; `status_aktif` optional enum `aktif|nonaktif` (default DB `aktif`). Nilai di luar enum → `422`.
-5. **Setiap item baru → pasangan baris**: `Pengguna::create(['tipe'=>'guru', …])` dulu, lalu `Guru::create(['id'=>$pengguna->id, 'nip'=>…, 'jabatan'=>…])` — pola identik `MasterDataController::store` (web) dan `MasterStoreController::siswa()` (API), dan satu-satunya yang benar tanpa mengubah skema (PK `guru` shared, bukan AI).
-6. **Respons & batch**: chunk 500, satu transaksi per request; empty batch → `422` seperti method lain; respons `{success, message, inserted, duplicates, total_received}` dengan message tiga rasa (semua masuk / sebagian / semua duplikat).
-7. **`openapi.yaml` sinkron di commit yang sama dengan route** — guard `OpenApiDocsTest` membandingkan route terdaftar ↔ spec; route tanpa entri spec membuat suite gagal.
+1. **Diagnosis-pertama (diputus sekarang):** tidak ada perubahan kode sebelum reproduksi e2e (Tugas 1) membuktikan kegagalan. Bukti sementara justru menunjukkan perilaku sudah benar di tiga lapis: kode sumber, test fitur, dan data dev nyata.
+2. **Semantik tetap tambah murni, bukan upsert.** Item dengan `nip` yang sudah ada di DB **sengaja** dihitung `duplicates` dan dilewati — baris `pengguna` memang **tidak** dibuat untuk duplikat. Bila pengamatanmu berasal dari `nip` yang sudah terdaftar (mis. guru hasil seed), itu perilaku sesuai desain, bukan bug. Kalau yang diinginkan "nip sudah ada → perbarui nama/foto", itu tugas terpisah dan tidak masuk plan ini.
+3. **Kandidat penyebab yang akan diuji secara eksplisit** (urutan pengecekan Tugas 1):
+   - (a) server `php artisan serve` yang masih memproses kode lama — harus di-restart setelah commit `85b559c`;
+   - (b) request dilayani checkout/branch lain (mis. `master`) yang belum punya commit guru;
+   - (c) `nip` yang dikirim sudah ada → 422 tidak, tapi `inserted=0, duplicates=1` → tanpa baris baru (by design);
+   - (d) baris `pengguna` sebenarnya terbentuk, tapi pengamatan lewat tempat yang tidak menampilkannya (tabel lain, panel, cache).
+4. **Bila reproduksi membuktikan bug di kode**, perbaikan dibatasi di `MasterStoreController::guru()` / `StoreGuruBatch` / `StoreApiTest` saja — tidak menyebar ke file lain, dan satu commit per tugas.
+5. **Test regresi wajib** untuk setiap skenario yang terbukti gagal, ditambahkan di `StoreApiTest` pada commit yang sama dengan fix-nya.
+6. **Guard spec↔route tetap** — bila perilaku berubah bentuk (payload/response), `openapi.yaml` disesuaikan di commit yang sama; bila hanya bug internal, spec tidak berubah.
 
 ## 3. File yang boleh diubah / dibuat
 
+Semua file kode di bawah ini **kondisional pada hasil diagnosis Tugas 1**; bila Tugas 1 membuktikan perilaku sudah benar, tidak ada satupun yang disentuh:
+
 | Aksi | File |
 |---|---|
-| ubah | `app/Http/Controllers/Api/MasterStoreController.php` — TAMBAH method `guru()` saja; method lain tidak disentuh |
-| buat | `app/Http/Requests/StoreGuruBatch.php` — pola `StoreSiswaBatch` |
-| ubah | `routes/api.php` — 1 route `POST /api/guru` di grup sanctum |
-| ubah | `tests/Feature/Api/StoreApiTest.php` — tambah kasus guru |
-| ubah | `resources/docs/openapi.yaml` — path `/api/guru` (+ bump versi di commit docs) |
-| ubah | `plan.md` (root) — checklist progres saat implementasi |
+| ya | `plan.md` (root) — checklist progres + hasil diagnosis |
+| kondisional | `app/Http/Controllers/Api/MasterStoreController.php` — hanya method `guru()` |
+| kondisional | `app/Http/Requests/StoreGuruBatch.php` |
+| kondisional | `tests/Feature/Api/StoreApiTest.php` — kasus regresi sesuai temuan |
+| kondisional | `resources/docs/openapi.yaml` — hanya bila bentuk payload/response berubah |
 
 ## 4. File yang TIDAK boleh diubah
 
 - `composer.json`, `package.json` (aturan keras AGENT.md)
-- Seluruh `database/migrations/**`, `database/seeders/**` — skema & seed tidak tersentuh (tidak diperlukan)
-- `app/Models/**` — fillable `Guru`/`Pengguna` sudah cukup
-- `app/Http/Controllers/MasterDataController.php` (CRUD web guru) dan semua controller lain: `DataApiController`, `StudentEnrollmentController`, `LogAksesController`, `AuthTokenController`; serta method `kelas()`/`siswa()`/`rfidCard()`/`enrollments()` di `MasterStoreController`
+- Seluruh `database/migrations/**`, `database/seeders/**`, `app/Models/**` — skema, seed, dan model tidak tersentuh
+- `app/Http/Controllers/MasterDataController.php` (CRUD web guru — jalurnya juga sudah membuat pengguna) dan semua controller lain: `DataApiController`, `LogAksesController`, `AuthTokenController`, `DataController`, `AbsensiController`
+- Method `kelas()`/`siswa()`/`rfidCard()`/`enrollments()` di `MasterStoreController`
+- `routes/api.php` dan `routes/web.php` — route `POST /api/guru` di grup sanctum sudah benar
 - FormRequest lain (`StoreKelasBatch`, `StoreSiswaBatch`, `StoreEnrollmentBatch`, `StoreRfidCardBatch`, `StoreLogAksesBatch`, `IssueAppTokenRequest`)
-- `routes/web.php`, `config/**`, `.env*`, `resources/js/**`, `public/build/**`, `strapi/**`
-- Test lain selain `StoreApiTest.php` (termasuk `OpenApiDocsTest` — guard, `DataApiTest` — field guru GET tidak berubah, `LogAksesApiTest`, `DataApiSiswaQueryTest`, `StudentEnrollmentTest`, `MasterDataTest`, `ManagementClassTest`, `MasterDataBugFixTest`) — wajib hijau tanpa edit
+- `config/**`, `.env*`, `resources/js/**`, `public/build/**`, `strapi/**`
+- Test lain selain `StoreApiTest.php` (`OpenApiDocsTest`, `DataApiTest`, `LogAksesApiTest`, `DataApiSiswaQueryTest`, `StudentEnrollmentTest`, `MasterDataTest`, `ManagementClassTest`, `MasterDataBugFixTest`) — wajib tetap hijau tanpa edit
 
 ## 5. Tugas atomik (masing-masing satu commit, maks 6)
 
-- [x] 1. **feat(api): POST /api/guru** — `MasterStoreController::guru()` + `StoreGuruBatch` + route + entri spec `/api/guru` (minimal: summary, request schema, response 200/422/401). Verifikasi commit: `php artisan test --filter=OpenApiDocsTest` tetap hijau; suite penuh hijau (endpoint baru belum punya test, tidak menyentuh perilaku lama).
-- [x] 2. **test(api): StoreApiTest kasus guru** — cakup: insert 1 item → pasangan `pengguna(tipe=guru)`+`guru` dengan id sama, `nip` benar, `jabatan`/`foto_path`/`status_aktif` tersimpan; `nip` pra-ada (seed) dihitung duplicate; `nip` duplikat dalam payload → 1 inserted + 1 duplicates; payload tanpa `nip`/`nama` → `422` dan tidak ada baris tersisa; `status_aktif` invalid → `422`; tanpa token → `401`. Verifikasi commit: **suite penuh hijau** (baseline 124 test / 779 assertions + kasus baru).
-- [x] 3. **docs(api): versi & contoh** — bump `info.version` 1.5.0 → 1.6.0; lengkapi path `/api/guru` (deskripsi dedup by nip, contoh request/response termasuk kasus duplikat, referensi error 422/401). Verifikasi: `php artisan test --filter=OpenApiDocsTest`.
-- [x] 4. **docs(plan): tutup checklist** — centang progres di `plan.md` root + catat hasil verifikasi.
+- [x] 1. **Diagnosis e2e (tanpa commit — hanya verifikasi per §6):** restart `php artisan serve` di checkout branch `api`, hitung baris `pengguna(tipe=guru)` sebelum & sesudah satu POST dengan **nip baru**, bandingkan. Skenario diperkaya dengan kasus nip yang sudah ada (harus `duplicates=1`, bukan bug). Hasil tugas ini menentukan apakah Tugas 2–3 dieksekusi atau plan ditutup dengan kesimpulan "perilaku sudah benar".
+  - **Hasil:** perilaku sudah benar (`before=0 → after=1`, `guru.id == pengguna.id`, nol orphan; nip duplikat → `duplicates=1`). Tidak ada bug; tanpa commit.
+- [x] 2. **[kondisional] fix(api): perbaiki `guru()` sesuai temuan + regresi** — perubahan sekecil mungkin di method `guru()` (dan `StoreGuruBatch` bila validasinya salah) + kasus regresi di `StoreApiTest` yang mereproduksi persis skenario yang terbukti gagal. Verifikasi commit: `php artisan test --filter=StoreApiTest` hijau, suite penuh hijau.
+  - **Hasil:** DILEWATI — prasyarat "reproduksi membuktikan kegagalan" tidak terpenuhi.
+- [x] 3. **[kondisional] docs(api): sesuaikan spec bila bentuk payload/response berubah** — `openapi.yaml` di commit yang sama konsepnya dengan fix; bump versi minor bila ada perubahan kontrak. Verifikasi: `php artisan test --filter=OpenApiDocsTest`.
+  - **Hasil:** DILEWATI — payload/response tidak berubah (`git diff resources/docs/openapi.yaml` kosong).
+- [x] 4. **docs(plan): tutup checklist** — catat hasil diagnosis (atau fix) + hasil verifikasi penuh di `plan.md`. Commit ini selalu jalan.
+  - **Hasil:** SELESAI — commit ini; rincian di §9.
 
 ## 6. Tugas verifikasi (perintah persisnya)
 
 ```bash
-# 1. Style
-./vendor/bin/pint --test \
-  app/Http/Controllers/Api/MasterStoreController.php \
-  app/Http/Requests/StoreGuruBatch.php \
-  tests/Feature/Api/StoreApiTest.php
-
-# 2. Test fitur + guard spec↔route
-php artisan test --filter=StoreApiTest
-php artisan test --filter=OpenApiDocsTest
-
-# 3. Suite penuh (baseline: 124 test / 779 assertions tetap hijau, tanpa test lain disentuh)
-php artisan test
-
-# 4. End-to-end (server hidup; token diambil ulang karena migrate:fresh menghapus token lama)
+# 1. Diagnosis — server HARUS baru di-restart (kandidat penyebab #1)
 php artisan serve
-
+# Token lama di .env (SCAN_APP_TOKEN) tidak valid setelah migrate:fresh (401);
+# ambil token baru lewat endpoint auth.
 TOKEN=$(curl -s -X POST http://127.0.0.1:8000/api/auth/token \
   -H 'Content-Type: application/json' \
   -d '{"username":"api","password":"apiMAN1kota"}' \
   | php -r 'echo json_decode(stream_get_contents(STDIN), true)["token"];')
 
-# 4a. Insert guru baru → pasangan pengguna+guru
+# 1a. Hitung sebelum
+BEFORE=$(php artisan tinker --execute="echo DB::table('pengguna')->where('tipe','guru')->count();")
+
+# 1b. POST guru dengan NIP BARU (ganti nip di bawah bila sudah pernah dipakai)
 curl -s -X POST http://127.0.0.1:8000/api/guru \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"data":[{"nama":"Guru Contoh","nip":"198701012010011007","jabatan":"Guru Matematika","status_aktif":"aktif"}]}'
-# → {"success":true,"inserted":1,"duplicates":0,"total_received":1}
+  -d '{"data":[{"nama":"Guru Uji Pengguna","nip":"199901012026011001","jabatan":"Guru Fisika","status_aktif":"aktif"}]}'
+# → INSERTED=1 harusnya; lalu:
 
-# 4b. Kirim ulang payload yang sama → duplicates == 1
-curl -s -X POST http://127.0.0.1:8000/api/guru \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"data":[{"nama":"Guru Contoh","nip":"198701012010011007"}]}'
+AFTER=$(php artisan tinker --execute="echo DB::table('pengguna')->where('tipe','guru')->count();")
+echo "before=$BEFORE after=$AFTER"   # HARUS after = before + 1
 
-# 4c. Guru baru terlihat di GET data API lama
-curl -s "http://127.0.0.1:8000/api/data/guru" -H "Authorization: Bearer $TOKEN" \
-  | php -r '$r=json_decode(stream_get_contents(STDIN),true); foreach($r["data"] as $x) echo $x["nip"]." / ".($x["pengguna"]["nama"] ?? "?").PHP_EOL;'
-
-# 5. Integritas pasangan via tinker
+# 1c. Bukti pasangan: guru 199901012026011001 harus punya pengguna dengan tipe=guru
 php artisan tinker --execute="
-  \$g = App\Models\Guru::where('nip','198701012010011007')->first();
-  echo 'guru id='.\$g->id.' pengguna='.\$g->pengguna->id.' tipe='.\$g->pengguna->tipe.' nama='.\$g->pengguna->nama.PHP_EOL;"
+  \$g = App\Models\Guru::where('nip','199901012026011001')->first();
+  echo 'guru id='.\$g->id.' pengguna_id='.\$g->pengguna->id.' tipe='.\$g->pengguna->tipe.' nama='.\$g->pengguna->nama.PHP_EOL;"
+
+# 1d. Kasus nip SUDAH ADA → duplicates=1, tanpa baris baru (perilaku by design)
+curl -s -X POST http://127.0.0.1:8000/api/guru \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"data":[{"nama":"Guru Uji Pengguna","nip":"199901012026011001"}]}'
+# → {"inserted":0,"duplicates":1,"total_received":1}
+
+# 2. Test fitur + guard spec (tetap wajib hijau)
+php artisan test --filter=StoreApiTest
+php artisan test --filter=OpenApiDocsTest
+
+# 3. Suite penuh (baseline 130 test / 807 assertions; tidak ada kasus baru karena tanpa fix)
+php artisan test
+
+# 4. Style — hanya file yang disentuh (skip bila tidak ada fix kode)
+./vendor/bin/pint --test \
+  app/Http/Controllers/Api/MasterStoreController.php \
+  app/Http/Requests/StoreGuruBatch.php \
+  tests/Feature/Api/StoreApiTest.php
 ```
 
 ## 7. Di luar cakupan
 
-- Upsert/patch/hapus guru atau pengguna mana pun (murni tambah + dedup)
-- Store `academic_years`, `log_akses`, `pengguna` umum, `jadwal*`, `mapel` (endpoint lain bukan tugas ini)
-- CRUD web guru (`MasterDataController`) — sudah ada dan tidak disentuh
-- Ekspansi kolom payload (mis. mapel yang diajar) — data relasional mapel/guru out of scope
-- Frontend React, `strapi/**`, perubahan skema/migration/dependency apa pun
-- Perubahan endpoint GET mana pun, auth token, atau endpoint store yang sudah ada
+- Upsert/patch/hapus guru atau pengguna mana pun (termasuk "nip sudah ada → update nama/foto" — tugas terpisah bila diinginkan)
+- Perubahan skema, migration, seed, dependency
+- Endpoint store lain (`kelas`, `siswa`, `student-enrollments`, `rfid-card`, `log-akses`) dan endpoint auth/GET
+- CRUD web guru di `MasterDataController`
+- Frontend React, panel admin, `strapi/**`
+- Migrasi/koreksi data historis di DB dev di luar baris uji yang dibuat sendiri oleh verifikasi
 
 ## 8. Pertanyaan terbuka (jangan ditebak)
 
-1. **Contoh JSON asli dari sumber** — kunci field di Keputusan #4 (`nama`, `nip`, `jabatan`, `foto_path`, `status_aktif`) asumsi dari pola `siswa`; sumber tidak punya contoh payload yang bisa saya baca.
-2. **`nip` selalu dikirim dan unik?** Dedup mengandalkan unique index `nip`; kalau sumber pernah kirim guru tanpa nip, item itu akan `422` — diperbolehkan nip kosong atau memang wajib?
-3. **`jabatan` & `foto_path` boleh kosong?** dianggap nullable; konfirmasi bila sumber selalu mengirimkannya.
-4. **`status_aktif` dua nilai (`aktif|nonaktif`)** dianggap cukup — ada status lain dari sumber?
+1. **Bagaimana persisnya kamu melakukan store saat itu?** Endpoint mana yang di-hit (`POST /api/guru` lewat curl, atau lewat panel web?), payload apa yang dikirim?
+2. **Nip yang kamu kirim — baru atau sudah terdaftar?** Bila sudah ada (mis. guru hasil seed), API menghitungnya `duplicates` dan memang tidak membuat baris `pengguna` — itu desain, bukan bug. Perlu diketahui bila pengamatanmu berasal dari kasus ini.
+3. **Server mana yang melayani requestmu** — `php artisan serve` di checkout branch `api`, dan sudah di-restart setelah commit `85b559c` (fitur guru) ada? Server yang lama menyajikan kode lama adalah kandidat penyebab paling mungkin.
+4. **Kamu mengecek baris `pengguna` di mana** — tabel DB langsung, panel UI, atau respons API? Barisnya ber-`tipe=guru`; kalau yang dicek daftar berdasarkan tipe lain, baris baru bisa terlewat dari pandangan.
 
-## 9. Hasil verifikasi (tugas #4)
+## 9. Hasil diagnosis & verifikasi (tugas #4)
 
-Dijalankan pada 2026-11-11 di DB dev `absensi_lab`.
+Dijalankan pada 2026-11-11 pada branch `api` @ `517b68d`.
 
-- **File yang berubah vs base `3797a6c`**: hanya `app/Http/Controllers/Api/MasterStoreController.php`, `app/Http/Requests/StoreGuruBatch.php`, `routes/api.php`, `tests/Feature/Api/StoreApiTest.php`, `resources/docs/openapi.yaml` (+ `plan.md` di commit ini). `database/migrations/`, `database/seeders/`, dan `app/Models/` bersih — tidak disentuh.
-- **`pint --test`** pada controller + request + test → `{"tool":"pint","result":"passed"}`.
-- **`php artisan test --filter=StoreApiTest`** → `24 passed (86 assertions)`, durasi 1.27s.
-- **`php artisan test --filter=OpenApiDocsTest`** → `3 passed (54 assertions)`, durasi 1.02s.
-- **Suite penuh (`php artisan test`)** → `130 passed (807 assertions)`, durasi 3.52s (setelah test guru) dan 3.91s (setelah docs; docs-only tidak mengubah hasil).
-- **Validasi YAML OpenAPI** → `yaml ok, version 1.6.0 paths 23`; seluruh schema ref valid; contoh 200 `inserted/partial/duplicates`; contoh 422 `missingField/invalidStatus/emptyBatch`; 401 ada.
-- **E2E curl** (server `127.0.0.1:8000`, token baru dari `POST /api/auth/token`):
-  - `POST /api/guru` insert → `{"success":true,"message":"All records inserted successfully.","inserted":1,"duplicates":0,"total_received":1}`.
-  - kirim ulang payload sama → `{"success":true,"message":"All records were duplicates; nothing inserted.","inserted":0,"duplicates":1,"total_received":1}`.
-  - `GET /api/data/guru` menampilkan `198701012010011007 / Guru Contoh` di samping 5 guru seed.
-  - Tinker → `guru id=8 pengguna=8 tipe=guru nama=Guru Contoh` (shared-PK terbukti).
+### Diagnosis e2e (Tugas 1)
 
-Status: seluruh 4 tugas atomik selesai dan hijau.
+- Server `php artisan serve` di-restart sebelum pengujian (pid baru `55769`) → kandidat (a) tersingkir.
+- Checkout server adalah branch `api` dan memuat route `POST /api/guru` → kandidat (b) tersingkir.
+- `SCAN_APP_TOKEN` di `.env` **tidak valid** setelah `migrate:fresh`:
+  - tanpa `Accept: application/json` → `HTTP 302` redirect ke `/login` (request tidak pernah mencapai controller);
+  - dengan `Accept: application/json` → `HTTP 401 {"message":"Unauthenticated."}`.
+  - Token baru diambil dari `POST /api/auth/token` dan dipakai untuk diagnosis.
+- Hitungan `pengguna(tipe=guru)` sebelum/sesudah `POST /api/guru` dengan NIP baru:
+  - `BEFORE=0`; respons `{"success":true,"message":"All records inserted successfully.","inserted":1,"duplicates":0,"total_received":1}`; `AFTER=1` → `delta=1`.
+- Bukti pasangan shared-PK: `guru_id=174 pengguna_id=174 tipe=guru nama=Guru Uji Pengguna status=aktif jabatan=Guru Fisika`; `pengguna_guru=1 guru=1 orphan=0`.
+- NIP yang sama dikirim ulang: `{"success":true,"message":"All records were duplicates; nothing inserted.","inserted":0,"duplicates":1,"total_received":1}`; jumlah `pengguna(tipe=guru)` tetap `1` → kandidat (c), sesuai desain.
+- Kandidat (d) tidak terbukti: baris `pengguna(tipe=guru)` benar-benar terbentuk dan terhubung ke `guru`.
+
+**Kesimpulan:** perilaku `POST /api/guru` sudah benar dan sudah teruji; tidak ada perubahan kode pada issue ini. Pengamatan "pengguna tidak bertambah" paling mungkin berasal dari token `.env` yang kedaluwarsa (302/401) atau NIP yang sudah terdaftar (dihitung `duplicates`). Tugas 2 dan 3 dilewati sesuai §5.
+
+### Verifikasi (Tugas 4)
+
+- **File berubah:** hanya `plan.md` (commit ini). `app/Http/Controllers/Api/MasterStoreController.php`, `app/Http/Requests/StoreGuruBatch.php`, `tests/Feature/Api/StoreApiTest.php`, dan `resources/docs/openapi.yaml` tidak disentuh — `git diff` untuk file-file itu kosong.
+- **`php artisan test --filter=StoreApiTest`** → `24 passed (86 assertions)`, durasi 2.58s.
+- **`php artisan test --filter=OpenApiDocsTest`** → `3 passed (54 assertions)`, durasi 1.65s.
+- **Suite penuh (`php artisan test`)** → `130 passed (807 assertions)`, durasi 7.14s.
+- **`./vendor/bin/pint --test`** pada controller + request + test → `{"tool":"pint","result":"passed"}`.
+
+Status: diagnosis menutup issue tanpa fix; seluruh tugas atomik yang relevan selesai.
