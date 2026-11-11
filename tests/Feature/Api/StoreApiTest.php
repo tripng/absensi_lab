@@ -24,6 +24,7 @@ it('requires a sanctum token for %s', function (string $path, array $payload) {
 })->with([
     'kelas' => ['/api/kelas', ['data' => [['nama_kelas' => 'ZZ.AUTH']]]],
     'siswa' => ['/api/siswa', ['data' => [['nama' => 'Auth', 'nisn' => '9990000000', 'tahun_masuk' => 2026]]]],
+    'guru' => ['/api/guru', ['data' => [['nama' => 'Auth', 'nip' => '9990000001']]]],
     'student-enrollments' => ['/api/student-enrollments', ['data' => [
         ['student_id' => '0061234567', 'class_id' => 1, 'academic_year_id' => 1],
     ]]],
@@ -247,6 +248,116 @@ it('rejects an rfid card with an invalid status', function () {
         ->assertJsonValidationErrors('data.0.status');
 
     $this->assertDatabaseMissing('rfid_card', ['uid' => 'ZZ.CARD-STATUS']);
+});
+
+it('stores a guru with a shared-PK pengguna row and persists optional fields', function () {
+    $this->withHeaders($this->headers)
+        ->postJson('/api/guru', [
+            'data' => [
+                [
+                    'nama' => 'Guru Baru',
+                    'nip' => '9990002001',
+                    'jabatan' => 'Guru Biologi',
+                    'foto_path' => 'foto/guru-baru.jpg',
+                    'status_aktif' => 'nonaktif',
+                ],
+            ],
+        ])
+        ->assertOk()
+        ->assertJson([
+            'success' => true,
+            'inserted' => 1,
+            'duplicates' => 0,
+            'total_received' => 1,
+        ]);
+
+    $guru = DB::table('guru')->where('nip', '9990002001')->first();
+
+    expect($guru)->not->toBeNull()
+        ->and($guru->jabatan)->toBe('Guru Biologi');
+
+    $this->assertDatabaseHas('pengguna', [
+        'id' => $guru->id,
+        'tipe' => 'guru',
+        'nama' => 'Guru Baru',
+        'foto_path' => 'foto/guru-baru.jpg',
+        'status_aktif' => 'nonaktif',
+    ]);
+});
+
+it('counts a seeded guru nip as a duplicate', function () {
+    $before = DB::table('pengguna')->count();
+
+    $this->withHeaders($this->headers)
+        ->postJson('/api/guru', [
+            'data' => [
+                ['nama' => 'Guru Duplikat Lama', 'nip' => '198001012005011001'],
+            ],
+        ])
+        ->assertOk()
+        ->assertJson([
+            'success' => true,
+            'inserted' => 0,
+            'duplicates' => 1,
+            'total_received' => 1,
+        ]);
+
+    expect(DB::table('pengguna')->count())->toBe($before)
+        ->and(DB::table('pengguna')->where('nama', 'Guru Duplikat Lama')->count())->toBe(0);
+});
+
+it('stores the first of an in-payload duplicate guru nip and counts the rest', function () {
+    $this->withHeaders($this->headers)
+        ->postJson('/api/guru', [
+            'data' => [
+                ['nama' => 'Guru Ganda', 'nip' => '9990002002'],
+                ['nama' => 'Guru Ganda Lain', 'nip' => '9990002002'],
+            ],
+        ])
+        ->assertOk()
+        ->assertJson([
+            'success' => true,
+            'inserted' => 1,
+            'duplicates' => 1,
+            'total_received' => 2,
+        ]);
+
+    expect(DB::table('guru')->where('nip', '9990002002')->count())->toBe(1)
+        ->and(DB::table('pengguna')->where('nama', 'Guru Ganda')->count())->toBe(1)
+        ->and(DB::table('pengguna')->where('nama', 'Guru Ganda Lain')->count())->toBe(0);
+});
+
+it('rejects a guru payload without nama or nip', function () {
+    $beforeGuru = DB::table('guru')->count();
+    $beforePengguna = DB::table('pengguna')->count();
+
+    $this->withHeaders($this->headers)
+        ->postJson('/api/guru', [
+            'data' => [
+                ['jabatan' => 'Guru Tanpa Identitas'],
+            ],
+        ])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors(['data.0.nama', 'data.0.nip']);
+
+    expect(DB::table('guru')->count())->toBe($beforeGuru)
+        ->and(DB::table('pengguna')->count())->toBe($beforePengguna);
+});
+
+it('rejects a guru with an invalid status_aktif', function () {
+    $before = DB::table('pengguna')->count();
+
+    $this->withHeaders($this->headers)
+        ->postJson('/api/guru', [
+            'data' => [
+                ['nama' => 'Guru Status Salah', 'nip' => '9990002003', 'status_aktif' => 'bogus'],
+            ],
+        ])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('data.0.status_aktif');
+
+    expect(DB::table('pengguna')->count())->toBe($before)
+        ->and(DB::table('guru')->where('nip', '9990002003')->count())->toBe(0);
 });
 
 it('stores student enrollments with default status', function () {
