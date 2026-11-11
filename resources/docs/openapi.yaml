@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: absensi_lab API
-  version: 1.5.0
+  version: 1.6.0
   description: |
     API absensi_lab untuk aplikasi scan eksternal dan integrasi data master.
 
@@ -378,11 +378,16 @@ paths:
         - Store
       summary: Tambah batch guru
       description: |
-        Menambahkan sekumpulan guru dalam satu request. Setiap guru baru
-        dibuatkan satu baris `pengguna` (`tipe=guru`) dan satu baris `guru`
-        dengan shared-PK (`guru.id = pengguna.id`). Deduplikasi berdasarkan
-        `nip`: NIP yang sudah ada di database maupun NIP berulang di dalam
-        payload dihitung sebagai `duplicates` dan tidak diubah.
+        Menambahkan sekumpulan guru dalam satu request (additive, tanpa update
+        atau hapus). Setiap guru baru dibuatkan satu baris `pengguna`
+        (`tipe=guru`) dan satu baris `guru` dengan shared-PK
+        (`guru.id = pengguna.id`). Deduplikasi berdasarkan `nip`: NIP yang
+        sudah ada di database maupun NIP berulang di dalam payload dihitung
+        sebagai `duplicates` dan tidak diubah — kemunculan pertama dalam
+        payload yang disimpan. `nama` dan `nip` wajib; `jabatan` dan
+        `foto_path` opsional/nullable; `status_aktif` opsional dengan default
+        `aktif`. Pesan respons membedakan tiga kondisi: semua masuk, sebagian
+        masuk, dan semua duplikat.
       operationId: storeGuruBatch
       security:
         - sanctum: []
@@ -422,6 +427,14 @@ paths:
                     inserted: 1
                     duplicates: 0
                     total_received: 1
+                partial:
+                  summary: Sebagian record baru, sebagian duplikat
+                  value:
+                    success: true
+                    message: 1 of 2 records inserted; 1 duplicates skipped.
+                    inserted: 1
+                    duplicates: 1
+                    total_received: 2
                 duplicates:
                   summary: Semua record sudah ada
                   value:
@@ -433,16 +446,34 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '422':
-          description: Validasi gagal atau batch kosong
+          description: Validasi gagal, status tidak valid, atau batch kosong
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ValidationErrorResponse'
-              example:
-                message: The data.0.nip field is required.
-                errors:
-                  data.0.nip:
-                    - The data.0.nip field is required.
+              examples:
+                missingField:
+                  summary: Field wajib tidak ada
+                  value:
+                    message: The data.0.nip field is required.
+                    errors:
+                      data.0.nip:
+                        - The data.0.nip field is required.
+                invalidStatus:
+                  summary: status_aktif di luar enum
+                  value:
+                    message: The selected data.0.status_aktif is invalid.
+                    errors:
+                      data.0.status_aktif:
+                        - The selected data.0.status_aktif is invalid.
+                emptyBatch:
+                  summary: Batch kosong
+                  value:
+                    success: false
+                    message: Empty batch — no records to insert.
+                    inserted: 0
+                    duplicates: 0
+                    total_received: 0
   /api/student-enrollments:
     post:
       tags:
