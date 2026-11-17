@@ -60,9 +60,12 @@ export default function DataIndex({ absensi = { data: [], meta: {}, filters: {} 
   };
 
   // Kolom "Mata Pelajaran": tampilkan blok jadwal selama ada informasi apa pun
-  // (mapel, guru, atau jenis jadwal). Tanda "—" hanya untuk scan tanpa jadwal.
+  // (mapel, guru, jam pelajaran, atau jenis jadwal). Tanda "—" hanya untuk scan
+  // yang benar-benar tidak punya jadwal (issue #28).
   const renderScheduleCell = (row) => {
-    const hasSchedule = Boolean(row.mapel || row.guru || row.jenis_jadwal);
+    const hasSchedule = Boolean(
+      row.mapel || row.guru || row.jam_pelajaran || row.jenis_jadwal
+    );
 
     if (!hasSchedule) {
       return <span className="text-on-surface-variant">—</span>;
