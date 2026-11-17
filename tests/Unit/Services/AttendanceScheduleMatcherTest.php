@@ -159,8 +159,8 @@ it('matches a scan exactly inside the lesson time', function () {
         ->dalam_buffer->toBeTrue();
 });
 
-it('matches a scan inside the 30-minute buffer before the lesson', function () {
-    // Batas bawah buffer: 08:00 - 30 menit = 07:30.
+it('matches a scan inside the 60-minute entry buffer before the lesson', function () {
+    // Batas bawah buffer masuk: 08:00 - 60 menit = 07:00.
     $result = $this->matcher->matchOne(($this->scan)('07:30'));
 
     expect($result)
@@ -182,7 +182,7 @@ it('matches a scan inside the 30-minute buffer after the lesson', function () {
 it('returns null for a scan outside the time buffer', function (string $time) {
     expect($this->matcher->matchOne(($this->scan)($time)))->toBeNull();
 })->with([
-    'satu menit sebelum buffer' => ['07:29'],
+    'satu menit sebelum buffer masuk' => ['06:59'],
     'satu menit setelah buffer' => ['09:31'],
     'jauh sebelum pelajaran' => ['06:00'],
     'jauh setelah pelajaran' => ['11:00'],

@@ -26,8 +26,13 @@ use Illuminate\Support\Facades\DB;
  *             `jadwal.kelas_id`.
  *   - Di mana: `log_akses.lokasi_id` harus sama dengan `labkom.lokasi_id` dari
  *             `ruang_ajaran` yang dipakai jadwal (`ruang_ajaran.labkom_id`).
+ *             Bila ruangan diinput manual tanpa `labkom_id` (issue #28), reader
+ *             dianggap cocok ketika lokasi reader berjenis `lab` dan namanya
+ *             mirip ("Labkom" ↔ "Labkomputer"), atau ketika sistem hanya punya
+ *             satu lokasi lab sehingga lokasi tersebut menjadi lab default.
  *   - Kapan : waktu scan berada dalam rentang jam pelajaran dengan toleransi
- *             ±30 menit (`jam_mulai - 30 <= scan <= jam_selesai + 30`).
+ *             60 menit sebelum `jam_mulai` (antisipasi kedatangan awal) dan
+ *             30 menit setelah `jam_selesai`.
  *
  * `matchOne()` dan `matchBatch()` sama-sama memakai eager-loading jadwal,
  * ruangan, labkom, mapel, dan guru sehingga aman dipakai untuk tabel berpaginasi
@@ -41,9 +46,16 @@ use Illuminate\Support\Facades\DB;
 class AttendanceScheduleMatcher
 {
     /**
-     * Toleransi waktu (menit) sebelum jam mulai dan sesudah jam selesai.
+     * Toleransi waktu (menit) sebelum jam mulai. Sejak issue #28 dinaikkan
+     * menjadi 60 menit agar siswa yang datang lebih awal tetap terhubung ke
+     * jadwal yang akan dimulai.
      */
-    public const BUFFER_MINUTES = 30;
+    public const ENTRY_BUFFER_MINUTES = 60;
+
+    /**
+     * Toleransi waktu (menit) setelah jam selesai.
+     */
+    public const EXIT_BUFFER_MINUTES = 30;
 
     /**
      * Zona waktu yang dipakai untuk menafsirkan epoch `waktu_scan` dan jam
@@ -135,9 +147,10 @@ class AttendanceScheduleMatcher
         }
 
         [$pinjamanBySlot, $ajaranBySlot] = $this->loadSchedules($eligibleScans);
+        $labLocations = $this->loadLabLocations();
 
         foreach ($eligibleScans as $key => $scan) {
-            $results[$key] = $this->matchScan($scan, $pinjamanBySlot, $ajaranBySlot);
+            $results[$key] = $this->matchScan($scan, $pinjamanBySlot, $ajaranBySlot, $labLocations);
         }
 
         return $results;
@@ -304,24 +317,46 @@ class AttendanceScheduleMatcher
     }
 
     /**
+     * Muat semua lokasi berjenis `lab` untuk resolusi ruangan manual.
+     *
+     * Hasil dipakai dua arah: mencocokkan nama lokasi reader dengan nama
+     * `ruang_ajaran`, dan mengetahui apakah sistem hanya memiliki satu lokasi
+     * lab (sehingga layak dijadikan lab default).
+     *
+     * @return Collection<int, object>
+     */
+    private function loadLabLocations(): Collection
+    {
+        return DB::table('lokasi')
+            ->where('jenis', 'lab')
+            ->get(['id', 'nama_lokasi'])
+            ->keyBy('id');
+    }
+
+    /**
      * Cari jadwal terbaik: pinjaman lebih dulu, lalu reguler.
      *
      * @param  array<string, mixed>  $scan
      * @param  Collection<string, Collection<int, JadwalPinjaman>>  $pinjamanBySlot
      * @param  Collection<string, Collection<int, JadwalAjaran>>  $ajaranBySlot
+     * @param  Collection<int, object>  $labLocations
      * @return array<string, mixed>|null
      */
-    private function matchScan(array $scan, Collection $pinjamanBySlot, Collection $ajaranBySlot): ?array
-    {
+    private function matchScan(
+        array $scan,
+        Collection $pinjamanBySlot,
+        Collection $ajaranBySlot,
+        Collection $labLocations
+    ): ?array {
         $pinjaman = $pinjamanBySlot->get($scan['date'].'|'.$scan['kelas_id'], collect());
-        $best = $this->bestCandidate($pinjaman, $scan);
+        $best = $this->bestCandidate($pinjaman, $scan, $labLocations);
 
         if ($best !== null) {
             return $this->formatResult('pinjaman', $best, $scan);
         }
 
         $ajaran = $ajaranBySlot->get($scan['day'].'|'.$scan['kelas_id'], collect());
-        $best = $this->bestCandidate($ajaran, $scan);
+        $best = $this->bestCandidate($ajaran, $scan, $labLocations);
 
         if ($best !== null) {
             return $this->formatResult('ajaran', $best, $scan);
@@ -339,16 +374,15 @@ class AttendanceScheduleMatcher
      *
      * @param  Collection<int, JadwalPinjaman|JadwalAjaran>  $schedules
      * @param  array<string, mixed>  $scan
+     * @param  Collection<int, object>  $labLocations
      * @return array{jadwal: JadwalPinjaman|JadwalAjaran, within: bool, distance: int, mulai: int}|null
      */
-    private function bestCandidate(Collection $schedules, array $scan): ?array
+    private function bestCandidate(Collection $schedules, array $scan, Collection $labLocations): ?array
     {
         $best = null;
 
         foreach ($schedules as $jadwal) {
-            $lokasiId = $jadwal->ruangAjaran?->labkom?->lokasi_id;
-
-            if ($lokasiId === null || (int) $lokasiId !== $scan['lokasi_id']) {
+            if (! $this->matchesReaderLocation($jadwal, $scan, $labLocations)) {
                 continue;
             }
 
@@ -361,8 +395,8 @@ class AttendanceScheduleMatcher
 
             $menitScan = $scan['minutes'];
 
-            if ($menitScan < $mulai - self::BUFFER_MINUTES
-                || $menitScan > $selesai + self::BUFFER_MINUTES) {
+            if ($menitScan < $mulai - self::ENTRY_BUFFER_MINUTES
+                || $menitScan > $selesai + self::EXIT_BUFFER_MINUTES) {
                 continue;
             }
 
@@ -384,6 +418,64 @@ class AttendanceScheduleMatcher
         }
 
         return $best;
+    }
+
+    /**
+     * Tentukan apakah lokasi reader pada scan cocok dengan ruangan jadwal.
+     *
+     * Jalur utama tetap `ruang_ajaran.labkom_id → labkom.lokasi_id`. Untuk
+     * ruangan yang diinput manual (`labkom_id` NULL, issue #28), dipakai
+     * fallback: reader harus berjenis `lab` dan namanya mirip dengan nama
+     * ruangan, atau reader menjadi lab default bila hanya ada satu lokasi lab.
+     *
+     * @param  array<string, mixed>  $scan
+     * @param  Collection<int, object>  $labLocations
+     */
+    private function matchesReaderLocation(
+        JadwalPinjaman|JadwalAjaran $jadwal,
+        array $scan,
+        Collection $labLocations
+    ): bool {
+        $ruang = $jadwal->ruangAjaran;
+
+        if ($ruang === null) {
+            return false;
+        }
+
+        $lokasiLabkom = $ruang->labkom?->lokasi_id;
+
+        if ($lokasiLabkom !== null) {
+            return (int) $lokasiLabkom === $scan['lokasi_id'];
+        }
+
+        $reader = $labLocations->get($scan['lokasi_id']);
+
+        if ($reader === null) {
+            return false;
+        }
+
+        if ($this->namesOverlap($reader->nama_lokasi, $ruang->nama_ruangan)) {
+            return true;
+        }
+
+        return $labLocations->count() === 1;
+    }
+
+    /**
+     * Bandingkan dua nama secara case-insensitive dengan substring dua arah.
+     *
+     * Contoh: "Labkom" cocok dengan "Labkomputer".
+     */
+    private function namesOverlap(?string $left, ?string $right): bool
+    {
+        $left = mb_strtolower(trim((string) $left));
+        $right = mb_strtolower(trim((string) $right));
+
+        if ($left === '' || $right === '') {
+            return false;
+        }
+
+        return str_contains($left, $right) || str_contains($right, $left);
     }
 
     /**
