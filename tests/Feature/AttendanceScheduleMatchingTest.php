@@ -19,6 +19,10 @@ use Illuminate\Support\Facades\DB;
  *
  * Sejak issue #27, bagian web juga menguji fallback nama mapel ketika jadwal
  * tidak punya `mapel_id`: mapel guru PJ → `keterangan` → label sumber jadwal.
+ *
+ * Sejak issue #28, ditambah regresi kasus nyata: ruangan manual tanpa
+ * `labkom_id` (`ruang_ajaran.labkom_id` NULL), scan 14:06 untuk jadwal 15:00
+ * (buffer masuk 60 menit), serta jadwal kelas X.1 tanpa `mapel_id`.
  */
 beforeEach(function () {
     $this->artisan('db:seed', ['--class' => MasterTablesSeeder::class]);
@@ -70,10 +74,10 @@ beforeEach(function () {
         'updated_at' => now(),
     ]);
 
-    $this->insertScan = function (string $uid, string $datetime, string $jenis = 'masuk') {
+    $this->insertScan = function (string $uid, string $datetime, string $jenis = 'masuk', ?int $lokasiId = null) {
         DB::table('log_akses')->insert([
             'uid' => $uid,
-            'lokasi_id' => $this->lokasiLabId,
+            'lokasi_id' => $lokasiId ?? $this->lokasiLabId,
             'jenis' => $jenis,
             'waktu_scan' => (string) CarbonImmutable::parse(
                 $datetime,
@@ -324,5 +328,84 @@ it('exposes the pinjaman label in the web table props when a one-time schedule h
             ->where('absensi.data.0.guru', null)
             ->where('absensi.data.0.jenis_jadwal', 'pinjaman')
             ->where('absensi.data.0.jam_pelajaran', '13:00 - 14:00')
+        );
+});
+
+it('exposes a real-world manual room schedule without mapel_id in the web table props', function () {
+    // Kasus nyata issue #28: ruang_ajaran ID 119 berstatus manual (labkom_id NULL).
+    $ruangManualId = DB::table('ruang_ajaran')->insertGetId([
+        'labkom_id' => null,
+        'nama_ruangan' => 'Labkomputer',
+        'kapasitas' => 60,
+    ]);
+
+    $guruTanpaMapelId = ($this->createGuruTanpaMapel)(
+        "Abd. Rahman K. Ma'ruf, S.Kom.",
+        'FEATURE-NIP-ID45'
+    );
+
+    ($this->insertAjaran)([
+        'hari' => 'selasa',
+        'jam_mulai' => '15:00:00',
+        'jam_selesai' => '17:00:00',
+        'ruang_ajaran_id' => $ruangManualId,
+        'guru_id' => $guruTanpaMapelId,
+        'keterangan' => 'test',
+    ]);
+
+    // 2026-11-17 hari Selasa; scan 14:06:29 = 54 menit sebelum jam mulai.
+    ($this->insertScan)('FEATURE-MATCHER-SISWA', '2026-11-17 14:06:29');
+
+    $this->get('/data')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Data/Index')
+            ->has('absensi.data', 1)
+            ->where('absensi.data.0.kelas', 'X.1')
+            ->where('absensi.data.0.mapel', 'test')
+            ->where('absensi.data.0.guru', "Abd. Rahman K. Ma'ruf, S.Kom.")
+            ->where('absensi.data.0.jenis_jadwal', 'ajaran')
+            ->where('absensi.data.0.jam_pelajaran', '15:00 - 17:00')
+        );
+});
+
+it('exposes a manual room matched through reader name overlap in the web table props', function () {
+    $readerLokasiId = DB::table('lokasi')->insertGetId([
+        'nama_lokasi' => 'Labkom',
+        'jenis' => 'lab',
+    ]);
+
+    // Lokasi lab kedua agar jalur yang diuji benar-benar kemiripan nama.
+    DB::table('lokasi')->insert([
+        'nama_lokasi' => 'Labkom Cadangan',
+        'jenis' => 'lab',
+    ]);
+
+    $ruangManualId = DB::table('ruang_ajaran')->insertGetId([
+        'labkom_id' => null,
+        'nama_ruangan' => 'Labkomputer',
+        'kapasitas' => 60,
+    ]);
+
+    ($this->insertAjaran)([
+        'hari' => 'selasa',
+        'jam_mulai' => '15:00:00',
+        'jam_selesai' => '17:00:00',
+        'ruang_ajaran_id' => $ruangManualId,
+        'mapel_id' => $this->mapelId,
+    ]);
+
+    ($this->insertScan)('FEATURE-MATCHER-SISWA', '2026-11-17 15:05:00', 'masuk', $readerLokasiId);
+
+    $this->get('/data')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Data/Index')
+            ->has('absensi.data', 1)
+            ->where('absensi.data.0.kelas', 'X.1')
+            ->where('absensi.data.0.mapel', $this->mapelNama)
+            ->where('absensi.data.0.guru', $this->guruNama)
+            ->where('absensi.data.0.jenis_jadwal', 'ajaran')
+            ->where('absensi.data.0.jam_pelajaran', '15:00 - 17:00')
         );
 });
