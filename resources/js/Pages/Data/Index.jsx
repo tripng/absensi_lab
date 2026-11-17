@@ -59,6 +59,37 @@ export default function DataIndex({ absensi = { data: [], meta: {}, filters: {} 
     return <span className="text-on-surface">{val}</span>;
   };
 
+  // Kolom "Mata Pelajaran": tampilkan blok jadwal selama ada informasi apa pun
+  // (mapel, guru, atau jenis jadwal). Tanda "—" hanya untuk scan tanpa jadwal.
+  const renderScheduleCell = (row) => {
+    const hasSchedule = Boolean(row.mapel || row.guru || row.jenis_jadwal);
+
+    if (!hasSchedule) {
+      return <span className="text-on-surface-variant">—</span>;
+    }
+
+    const mapelLabel =
+      row.mapel ||
+      (row.jenis_jadwal === 'pinjaman' ? 'Peminjaman Lab' : 'Jadwal Lab Reguler');
+    const details = [row.guru, row.jam_pelajaran].filter(Boolean).join(' · ');
+
+    return (
+      <div className="flex flex-col">
+        <span className="text-on-surface font-medium">
+          {mapelLabel}
+          {row.jenis_jadwal === 'pinjaman' && (
+            <span className="ml-space-xs inline-block px-space-xs rounded-full bg-secondary-container text-on-secondary-container font-label-sm font-medium">
+              Pinjaman
+            </span>
+          )}
+        </span>
+        {details && (
+          <span className="text-on-surface-variant text-xs">{details}</span>
+        )}
+      </div>
+    );
+  };
+
   const visibleRows = searched.length;
 
   return (
@@ -219,24 +250,7 @@ export default function DataIndex({ absensi = { data: [], meta: {}, filters: {} 
                           <td className="px-space-md py-space-sm font-label-sm">{renderCell(row, 'id_pengguna')}</td>
                           <td className="px-space-md py-space-sm font-label-sm">{renderCell(row, 'kelas')}</td>
                           <td className="px-space-md py-space-sm font-label-sm">
-                            {row.mapel ? (
-                              <div className="flex flex-col">
-                                <span className="text-on-surface font-medium">
-                                  {row.mapel}
-                                  {row.jenis_jadwal === 'pinjaman' && (
-                                    <span className="ml-space-xs inline-block px-space-xs rounded-full bg-secondary-container text-on-secondary-container font-label-sm font-medium">
-                                      Pinjaman
-                                    </span>
-                                  )}
-                                </span>
-                                <span className="text-on-surface-variant text-xs">
-                                  {row.guru || '—'}
-                                  {row.jam_pelajaran ? ` · ${row.jam_pelajaran}` : ''}
-                                </span>
-                              </div>
-                            ) : (
-                              <span className="text-on-surface-variant">—</span>
-                            )}
+                            {renderScheduleCell(row)}
                           </td>
                           <td className="px-space-md py-space-sm font-label-sm">{renderCell(row, 'jenis')}</td>
                           <td className="px-space-md py-space-sm">
