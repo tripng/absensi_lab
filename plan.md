@@ -50,12 +50,17 @@ Mendiagnosis dan memperbaiki penyebab belum munculnya data mata pelajaran pada t
 ## 5. Tugas atomik (maksimal 6, masing-masing satu commit)
 
 - [x] 1. **docs(plan): diagnosis akar masalah data scan vs jadwal** — jalankan skrip diagnosis untuk menguji `matchBatch()` pada baris `log_akses` dev nyata dan catat temuan di `plan.md`.
-  - **Hasil:** SELESAI — commit ini; rincian temuan di §9. `matchBatch()` mengembalikan `null` untuk 5 baris terakhir; penyebab dominan: `labkom` kosong sehingga `ruang_ajaran.labkom_id` NULL, scan di luar buffer waktu, dan `mapel_id` NULL dengan tabel `mapel` kosong.
-- [ ] 2. **feat(service): implement mapel fallback for schedules without explicit mapel_id** — perbarui `AttendanceScheduleMatcher` untuk fallback ke mapel yang diampu guru PJ atau keterangan pemakaian lab saat `mapel_id` null.
-- [ ] 3. **test(unit): add unit tests for schedule mapel fallbacks** — tambahkan test di `AttendanceScheduleMatcherTest` untuk memverifikasi fallback mapel guru, fallback keterangan, dan skenario mapel null.
-- [ ] 4. **feat(ui): improve Mata Pelajaran column rendering in Data view** — perbarui `resources/js/Pages/Data/Index.jsx` agar menampilkan detail jadwal secara tangguh bahkan jika nama mapel formal tidak terdefinisi.
-- [ ] 5. **test(feature): add feature regression tests for web attendance data** — perbarui `AttendanceScheduleMatchingTest` untuk memastikan response props Inertia menyajikan data jadwal lengkap ke halaman web.
-- [ ] 6. **docs(plan): verify build and finalize checklist** — jalankan full test suite, Pint, build frontend (`npm run build`), dan tutup checklist di `plan.md`.
+  - **Hasil:** SELESAI — commit `0adae49`; rincian temuan di §9. `matchBatch()` mengembalikan `null` untuk 5 baris terakhir; penyebab dominan: `labkom` kosong sehingga `ruang_ajaran.labkom_id` NULL, scan di luar buffer waktu, dan `mapel_id` NULL dengan tabel `mapel` kosong.
+- [x] 2. **feat(service): implement mapel fallback for schedules without explicit mapel_id** — perbarui `AttendanceScheduleMatcher` untuk fallback ke mapel yang diampu guru PJ atau keterangan pemakaian lab saat `mapel_id` null.
+  - **Hasil:** SELESAI — commit `09d82c8`. `resolveMapelName()`: mapel formal → mapel pertama guru PJ → `keterangan` → label `Jadwal Lab Reguler`/`Peminjaman Lab`; eager-load `guru.mapel`.
+- [x] 3. **test(unit): add unit tests for schedule mapel fallbacks** — tambahkan test di `AttendanceScheduleMatcherTest` untuk memverifikasi fallback mapel guru, fallback keterangan, dan skenario mapel null.
+  - **Hasil:** SELESAI — commit `6bd01bf`. 20 test / 67 assertions (6 test fallback baru).
+- [x] 4. **feat(ui): improve Mata Pelajaran column rendering in Data view** — perbarui `resources/js/Pages/Data/Index.jsx` agar menampilkan detail jadwal secara tangguh bahkan jika nama mapel formal tidak terdefinisi.
+  - **Hasil:** SELESAI — commit `623baba`. Helper `renderScheduleCell()` menampilkan blok bila `mapel || guru || jenis_jadwal`; `—` hanya untuk scan tanpa jadwal; diverifikasi Playwright.
+- [x] 5. **test(feature): add feature regression tests for web attendance data** — perbarui `AttendanceScheduleMatchingTest` untuk memastikan response props Inertia menyajikan data jadwal lengkap ke halaman web.
+  - **Hasil:** SELESAI — commit `399ee6d`. 10 test / 158 assertions (4 test fallback web props baru).
+- [x] 6. **docs(plan): verify build and finalize checklist** — jalankan full test suite, Pint, build frontend (`npm run build`), dan tutup checklist di `plan.md`.
+  - **Hasil:** SELESAI — commit ini; rincian di §10.
 
 ## 6. Tugas verifikasi (perintah persisnya)
 
@@ -162,3 +167,39 @@ Jadi penyebab tidak munculnya mata pelajaran **bukan satu bug tunggal**: tidak a
 - Tugas #2 tetap perlu mengimplementasikan fallback §2.2 (mapel guru → `keterangan` → label sumber jadwal). Pada data dev saat ini `keterangan` berisi teks generik `"Jadwal"`, dan fallback mapel-guru juga belum menghasilkan apa pun karena tabel `mapel` kosong — hasilnya baru informatif setelah data master dilengkapi.
 - Tugas #4 wajib membuat kolom menampilkan blok jadwal saat `row.mapel || row.guru || row.jenis_jadwal` terisi, bukan hanya saat `row.mapel` ada.
 - Relasi `labkom`/`ruang_ajaran` dan data `mapel` adalah masalah **data**, bukan skema; perbaikannya di luar cakupan issue ini (tidak ada migrasi baru).
+
+## 10. Hasil verifikasi (tugas #6)
+
+Dijalankan pada 2026-11-17 pada branch `api` @ `399ee6d` (sebelum commit dokumentasi ini).
+
+### Ringkasan commit
+
+| Tugas | Commit |
+|---|---|
+| 1. docs(plan) diagnosis | `0adae49` |
+| 2. feat(service) fallback | `09d82c8` |
+| 3. test(unit) fallback | `6bd01bf` |
+| 4. feat(ui) render tahan mapel null | `623baba` |
+| 5. test(feature) web props fallback | `399ee6d` |
+| 6. docs(plan) verifikasi & checklist | commit ini |
+
+### Perintah verifikasi (§6)
+
+| # | Perintah | Hasil |
+|---|---|---|
+| 1 | `php artisan tinker --execute="..."` (diagnosis `matchBatch()` 5 log terakhir) | 5 log, seluruh hasil `null` (sesuai temuan §9) |
+| 2 | `php artisan test --filter=AttendanceScheduleMatcherTest` | 20 passed (67 assertions), 1.09s |
+| 3 | `php artisan test --filter=AttendanceScheduleMatchingTest` | 10 passed (158 assertions), 1.10s |
+| 4 | `php artisan test` | 160 passed (1032 assertions), 3.80s |
+| 5 | `./vendor/bin/pint --test app/Services/AttendanceScheduleMatcher.php app/Http/Controllers/DataController.php` | `{"tool":"pint","result":"passed"}` |
+| 6 | `npm run build` | sukses, `✓ built in 2.06s` → `public/build/` |
+
+Verifikasi tambahan:
+- Uji UI Playwright pada `/data` (tugas #4): baris pinjaman menampilkan `Peminjaman Lab` + badge `Pinjaman` + `15:30 - 16:30`; baris ajaran tanpa `mapel_id` menampilkan `Praktikum Jaringan` + guru + `14:30 - 15:00`; baris tanpa jadwal tetap `—` → `UI_CHECK=passed`.
+
+### Catatan cakupan
+
+- Tidak ada perubahan `database/migrations/**`, `app/Models/**`, `routes/**`, `composer.json`, `package.json`, `AbsensiController`, `ManagementClassController`, maupun `Api/LogAksesController`.
+- File diubah: `app/Services/AttendanceScheduleMatcher.php`, `resources/js/Pages/Data/Index.jsx`, `tests/Unit/Services/AttendanceScheduleMatcherTest.php`, `tests/Feature/AttendanceScheduleMatchingTest.php`, `plan.md`.
+- Karena `phpunit.xml` memakai database dev `absensi_lab` + `RefreshDatabase`, DB di-backup sebelum tiap sesi test dan dipulihkan setelahnya. State akhir terverifikasi: `log_akses: 6`, `jadwal_ajaran: 1`, `mapel: 0`.
+- Pertanyaan terbuka §8 sengaja tidak dijawab (menunggu keputusan pemilik produk). Catatan §9 tetap berlaku: pada data dev saat ini `labkom` kosong dan mapel belum diisi, sehingga baris hasil scan nyata masih menampilkan `—` sampai data master dilengkapi — perbaikan kode hanya memastikan jadwal yang **cocok** selalu punya teks informatif.
