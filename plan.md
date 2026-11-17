@@ -1,123 +1,164 @@
-# Plan: Integrasi Hasil Scan RFID dengan Jadwal Pelajaran (Fase 1 - Dynamic Schedule Matcher)
+# Plan: Perbaikan Tampilan Mata Pelajaran pada Halaman Data Absensi (/data)
 
 ## 1. Tujuan
 
-Membangun service pencocokan dinamis (*Dynamic Schedule Matcher Service*) untuk menghubungkan data log pemindaian RFID (`log_akses`) dengan jadwal lab aktif (`jadwal_pinjaman` dan `jadwal_ajaran`) secara *runtime* tanpa mengubah skema database, sehingga setiap aktivitas scan masuk dan keluar siswa teridentifikasi mata pelajaran (`mapel`) serta guru penanggung jawabnya pada antarmuka data absensi dan response API.
+Mendiagnosis dan memperbaiki penyebab belum munculnya data mata pelajaran pada tabel riwayat absensi (`http://127.0.0.1:8000/data`), serta memastikan setiap baris pemindaian RFID yang memiliki jadwal aktif (baik yang memiliki `mapel_id` eksplisit maupun implisit melalui pengampu/keterangan jadwal) menampilkan nama mata pelajaran, guru, dan jam pelajaran secara informatif di antarmuka web dan response API tanpa mengubah skema database.
 
 ## 2. Keputusan yang dikunci
 
-1. **Pendekatan Murni Dynamic Resolver (Tanpa Migrasi DB):** Tidak ada tabel atau kolom baru di database. Seluruh logika pencocokan dihitung secara dinamis saat data diminta (*runtime matching*) melalui service `App\Services\AttendanceScheduleMatcher`.
-2. **Prioritas Pencocokan Bertingkat:**
-   - Prioritas 1: `jadwal_pinjaman` (jadwal insidental/event berdasarkan kecocokan tanggal spesifik `tanggal = scan_date`).
-   - Prioritas 2: `jadwal_ajaran` (jadwal reguler mingguan berdasarkan nama hari `hari = scan_day`, misalnya 'senin', 'selasa', dst.).
-3. **Threshold Toleransi Waktu (Time Buffer):** Ditetapkan toleransi waktu $\pm 30$ menit dari jam pelajaran (`jam_mulai - 30 menit <= jam_scan <= jam_selesai + 30 menit`) guna mengantisipasi siswa yang melakukan scan sebelum pelajaran dimulai atau beberapa saat setelah jam pelajaran berakhir.
-4. **Kriteria Validitas 3 Dimensi (Siapa, Di Mana, Kapan):**
-   - Siswa harus terdaftar pada kelas yang sesuai dengan jadwal (`siswa.kelas_id == jadwal.kelas_id`).
-   - Lokasi reader RFID (`log_akses.lokasi_id`) harus terhubung ke labkom (`labkom.lokasi_id`) yang menjadi rujukan ruangan jadwal (`ruang_ajaran.labkom_id == jadwal.ruang_ajaran_id`).
-   - Jika kartu di-scan oleh guru atau siswa di luar jadwal kelasnya, field mata pelajaran diisi `null` / `"-"`.
-5. **Pencegahan Masalah N+1 Query:** Service menyediakan pencocokan tunggal (`matchOne`) dan batch (`matchBatch`) yang melakukan eager-loading terhadap jadwal, ruangan, dan mata pelajaran pada rentang tanggal terkait.
-6. **Titik Integrasi:** Informasi mata pelajaran dan guru disematkan pada response tabel web di `DataController@index` dan endpoint data API di `DataApiController@logAkses`.
+1. **Diagnosis-Pertama (Reproduksi e2e):** Memeriksa data nyata di database dev untuk menentukan akar penyebab tidak munculnya mata pelajaran di `/data`:
+   - (a) Jadwal cocok tetapi kolom `mapel_id` di `jadwal_ajaran`/`jadwal_pinjaman` bernilai `null` (karena pada form jadwal, input mata pelajaran bersifat opsional);
+   - (b) UI (`Index.jsx`) mengondisikan tampilan secara kaku `{row.mapel ? ... : '—'}` sehingga jadwal yang cocok tanpa mapel formal tersembunyi total;
+   - (c) Scan terjadi pada `lokasi_id` yang tidak terhubung dengan `labkom.lokasi_id` ruangan jadwal (mis. reader gerbang vs reader lab);
+   - (d) Belum ada jadwal yang cocok dengan waktu (hari/tanggal & jam) atau kelas siswa pada data scan dev;
+   - (e) Siswa pada log scan belum memiliki `kelas_id` aktif di `v_scan_lookup`.
+2. **Hierarki Resolusi Nama Mata Pelajaran (Fallback Cerdas):**
+   - Prioritas 1: Bila `jadwal.mapel_id` terisi $\rightarrow$ gunakan nama mapel formal (`mapel.nama_mapel`).
+   - Prioritas 2: Bila `mapel_id` null namun ada `guru_id` yang mengampu mapel $\rightarrow$ gunakan nama mapel pertama milik guru tersebut.
+   - Prioritas 3: Bila tidak ada mapel guru namun ada `jadwal.keterangan` (tujuan/alasan pemakaian lab) $\rightarrow$ gunakan teks keterangan (mis. "Praktikum Jaringan").
+   - Prioritas 4: Bila seluruhnya kosong $\rightarrow$ beri label sumber jadwal informatif (mis. "Jadwal Lab Reguler" atau "Peminjaman Lab"), bukan tanda strip `—`.
+3. **Ketahanan Render Antarmuka (`resources/js/Pages/Data/Index.jsx`):**
+   - Kolom Mata Pelajaran diperbarui agar menampilkan blok jadwal selama terdapat informasi jadwal (`row.mapel || row.guru || row.jenis_jadwal`). Tanda `—` hanya ditampilkan jika scan memang murni tidak memiliki jadwal yang cocok.
+4. **Tanpa Perubahan Skema & Tanpa Dependensi:**
+   - Tidak ada migrasi database baru (`database/migrations/**` tidak disentuh).
+   - `composer.json` dan `package.json` tidak diubah.
+5. **Standar Kode & Atomik Commit:**
+   - Setiap tugas diselesaikan dengan satu commit conventional commit (`fix(...)`, `feat(...)`, `test(...)`).
+   - Menjalankan `./vendor/bin/pint` dan `npm run build` sebelum penutupan.
 
 ## 3. File yang boleh diubah / dibuat
 
 | Aksi | File |
 |---|---|
-| buat | `app/Services/AttendanceScheduleMatcher.php` — service utama logika pencocokan jadwal |
-| ubah | `app/Http/Controllers/DataController.php` — menyematkan info mapel & jadwal pada props tabel absensi |
-| ubah | `app/Http/Controllers/Api/DataApiController.php` — menyematkan info mapel/jadwal pada method `logAkses` |
-| ubah | `resources/js/Pages/Data/Index.jsx` — menambahkan kolom "Mata Pelajaran" pada tabel data presensi |
-| buat | `tests/Unit/Services/AttendanceScheduleMatcherTest.php` — unit test logika matcher dan edge cases |
-| buat | `tests/Feature/AttendanceScheduleMatchingTest.php` — feature test verifikasi response web dan API |
-| ubah | `plan.md` — checklist progres dan hasil verifikasi |
+| ubah | `plan.md` (root) — checklist progres dan catatan diagnosis |
+| kondisional | `app/Services/AttendanceScheduleMatcher.php` — fallback mapel guru/keterangan & penanganan mapel null |
+| kondisional | `resources/js/Pages/Data/Index.jsx` — ketahanan render kolom Mata Pelajaran / Jadwal |
+| kondisional | `app/Http/Controllers/DataController.php` — penyesuaian mapping props tabel data jika diperlukan |
+| kondisional | `tests/Unit/Services/AttendanceScheduleMatcherTest.php` — unit test fallback mata pelajaran |
+| kondisional | `tests/Feature/AttendanceScheduleMatchingTest.php` — feature test render data dengan fallback jadwal |
 
 ## 4. File yang TIDAK boleh diubah
 
-- Seluruh `database/migrations/**` (aturan ketat: skema database tidak berubah).
-- `composer.json` dan `package.json` (aturan ketat: dilarang menambah dependensi baru).
-- `app/Models/**` (tidak mengubah skema atau konfigurasi model dasar).
-- `app/Http/Controllers/AbsensiController.php` (dashboard visualisasi kalender tetap menggunakan alur yang ada).
-- `app/Http/Controllers/Api/LogAksesController.php` (alur ingestion batch RFID scanner tetap ringan dan tanpa latensi).
-- `routes/api.php` dan `routes/web.php` (rute endpoint yang ada dipertahankan).
-- File test lain yang sudah ada sebelumnya di `tests/**`.
+- Seluruh `database/migrations/**` (aturan ketat skema DB immutable).
+- `composer.json` dan `package.json` (dilarang menambah dependensi baru).
+- `app/Models/**` (kontrak model tidak diubah).
+- `routes/web.php` dan `routes/api.php` (rute existing tetap dipertahankan).
+- `app/Http/Controllers/AbsensiController.php` dan `app/Http/Controllers/ManagementClassController.php`.
+- `app/Http/Controllers/Api/LogAksesController.php`.
+- Seluruh file test existing lainnya di `tests/**`.
 
 ## 5. Tugas atomik (maksimal 6, masing-masing satu commit)
 
-- [x] 1. **feat(service): implement AttendanceScheduleMatcher service** — buat service di `app/Services/AttendanceScheduleMatcher.php` dengan pencocokan bertingkat (pinjaman -> reguler), time buffer $\pm 30$ menit, dan relasi lokasi reader ke ruang ajaran.
-  - **Hasil:** SELESAI — commit `90d7d6b`. `matchOne()`/`matchBatch()`, buffer ±30 menit, prioritas pinjaman → reguler, validasi siswa/kelas/lokasi reader, eager-loading anti N+1, resolusi `uid` lewat `v_scan_lookup`.
-- [x] 2. **test(unit): add unit tests for AttendanceScheduleMatcher** — buat `tests/Unit/Services/AttendanceScheduleMatcherTest.php` mencakup skenario: waktu pas, waktu dalam buffer (sebelum/sesudah), waktu di luar buffer (null), prioritas pinjaman vs reguler, dan scan non-siswa.
-  - **Hasil:** SELESAI — commit `91ffd48`. 14 test / 38 assertions.
-- [x] 3. **feat(controller): integrate schedule matcher into DataController and DataApiController** — panggil matcher pada `DataController@index` dan `DataApiController@logAkses` untuk menyertakan nama mapel dan guru pada data yang dikembalikan.
-  - **Hasil:** SELESAI — commit `664af9a`. Props web dan JSON API mendapat `mapel`, `guru`, `jenis_jadwal`, `jam_pelajaran` (null bila tidak cocok).
-- [x] 4. **feat(ui): display mapel and schedule in Data/Index view** — tampilkan kolom "Mata Pelajaran" pada tabel absensi di `resources/js/Pages/Data/Index.jsx`.
-  - **Hasil:** SELESAI — commit `e82efc7`. Kolom menampilkan mapel, guru, jam pelajaran, dan badge "Pinjaman"; diverifikasi di browser (Playwright).
-- [x] 5. **test(feature): add feature integration test for matched schedule endpoints** — buat `tests/Feature/AttendanceScheduleMatchingTest.php` untuk memvalidasi props data web dan response JSON API.
-  - **Hasil:** SELESAI — commit `0309c9e`. 6 test / 84 assertions (web props, JSON API, filter, non-siswa, prioritas pinjaman).
-- [x] 6. **docs(plan): update progress checklist and verify codebase** — jalankan Pint, build Vite, test suite penuh, dan lengkapi checklist pada `plan.md`.
-  - **Hasil:** SELESAI — commit ini; rincian di §9.
+- [x] 1. **docs(plan): diagnosis akar masalah data scan vs jadwal** — jalankan skrip diagnosis untuk menguji `matchBatch()` pada baris `log_akses` dev nyata dan catat temuan di `plan.md`.
+  - **Hasil:** SELESAI — commit ini; rincian temuan di §9. `matchBatch()` mengembalikan `null` untuk 5 baris terakhir; penyebab dominan: `labkom` kosong sehingga `ruang_ajaran.labkom_id` NULL, scan di luar buffer waktu, dan `mapel_id` NULL dengan tabel `mapel` kosong.
+- [ ] 2. **feat(service): implement mapel fallback for schedules without explicit mapel_id** — perbarui `AttendanceScheduleMatcher` untuk fallback ke mapel yang diampu guru PJ atau keterangan pemakaian lab saat `mapel_id` null.
+- [ ] 3. **test(unit): add unit tests for schedule mapel fallbacks** — tambahkan test di `AttendanceScheduleMatcherTest` untuk memverifikasi fallback mapel guru, fallback keterangan, dan skenario mapel null.
+- [ ] 4. **feat(ui): improve Mata Pelajaran column rendering in Data view** — perbarui `resources/js/Pages/Data/Index.jsx` agar menampilkan detail jadwal secara tangguh bahkan jika nama mapel formal tidak terdefinisi.
+- [ ] 5. **test(feature): add feature regression tests for web attendance data** — perbarui `AttendanceScheduleMatchingTest` untuk memastikan response props Inertia menyajikan data jadwal lengkap ke halaman web.
+- [ ] 6. **docs(plan): verify build and finalize checklist** — jalankan full test suite, Pint, build frontend (`npm run build`), dan tutup checklist di `plan.md`.
 
 ## 6. Tugas verifikasi (perintah persisnya)
 
 ```bash
-# 1. Jalankan unit test matcher jadwal
+# 1. Diagnosis data scan vs jadwal via tinker
+php artisan tinker --execute="
+  \$logs = DB::table('log_akses')->orderByDesc('id')->limit(5)->get();
+  dump('Total log:', \$logs->count());
+  \$matcher = app(App\Services\AttendanceScheduleMatcher::class);
+  dump('Matches:', \$matcher->matchBatch(\$logs));
+"
+
+# 2. Jalankan unit test matcher
 php artisan test --filter=AttendanceScheduleMatcherTest
 
-# 2. Jalankan feature test integrasi data web & API
+# 3. Jalankan feature test integrasi web & API
 php artisan test --filter=AttendanceScheduleMatchingTest
 
-# 3. Jalankan suite test penuh untuk memastikan zero regression
+# 4. Jalankan full test suite untuk mencegah regresi
 php artisan test
 
-# 4. Verifikasi format kode PHP dengan Laravel Pint
-./vendor/bin/pint --test app/Services/AttendanceScheduleMatcher.php app/Http/Controllers/DataController.php app/Http/Controllers/Api/DataApiController.php
+# 5. Cek format PHP dengan Laravel Pint
+./vendor/bin/pint --test app/Services/AttendanceScheduleMatcher.php app/Http/Controllers/DataController.php
 
-# 5. Verifikasi build frontend React
+# 6. Verifikasi build frontend React
 npm run build
 ```
 
 ## 7. Di luar cakupan
 
-- Pembuatan tabel database baru, penambahan kolom FK, atau perubahan skema database (Fase 2).
-- Perhitungan rekap kehadiran kumulatif dan deteksi alpa otomatis.
-- Modifikasi logika penerimaan batch log dari mesin scanner RFID di `POST /api/log-akses/batch`.
-- Penyimpanan status pairing masuk-keluar ke dalam sesi database terpisah.
+- Penambahan form input baru atau perubahan validasi di `/management-schedule`.
+- Pembuatan tabel database baru atau migrasi baru.
+- Perubahan filter dropdown pencarian kelas/tanggal pada halaman Data.
 
 ## 8. Pertanyaan terbuka
 
-1. Apakah nama guru pengampu perlu ditampilkan bersamaan dengan nama mata pelajaran di tabel (misal: "Pemrograman Dasar - Rina Sari, S.Kom.") atau cukup nama mapel saja?
-2. Pada fitur ekspor Excel (`DataController@export`), apakah kolom mata pelajaran perlu ditambahkan ke file spreadsheet yang diunduh pada fase ini?
+1. Apakah jadwal yang ada di database lokal Anda saat ini sudah mencantumkan waktu (hari/tanggal & jam) serta kelas yang bersesuaian dengan data scan yang ada di `log_akses`?
+2. Jika sebuah jadwal diinput tanpa memilih mata pelajaran (karena bersifat opsional di UI), apakah Anda lebih menyukai kolom mata pelajaran menampilkan nama mapel yang diampu guru penanggung jawab, atau teks keterangan/tujuan lab (misal: "Praktikum Jaringan")?
 
-## 9. Hasil verifikasi (tugas #6)
+## 9. Catatan diagnosis (tugas #1)
 
-Dijalankan pada 2026-11-17 pada branch `api` @ `0309c9e`.
+Dijalankan **read-only** pada 2026-11-17 terhadap database dev `absensi_lab` (tanpa INSERT/UPDATE/DELETE, tanpa `migrate:fresh`).
 
-### Ringkasan commit
+### Perintah diagnosis
 
-| Tugas | Commit |
-|---|---|
-| 1. feat(service) | `90d7d6b` |
-| 2. test(unit) | `91ffd48` |
-| 3. feat(controller) | `664af9a` |
-| 4. feat(ui) | `e82efc7` |
-| 5. test(feature) | `0309c9e` |
-| 6. docs(plan) | commit ini |
+```bash
+php artisan tinker --execute="
+  \$logs = DB::table('log_akses')->orderByDesc('id')->limit(5)->get();
+  dump('Total log:', \$logs->count());
+  \$matcher = app(App\Services\AttendanceScheduleMatcher::class);
+  dump('Matches:', \$matcher->matchBatch(\$logs));
+"
+```
 
-### Perintah verifikasi (§6)
+Output:
 
-| # | Perintah | Hasil |
-|---|---|---|
-| 1 | `php artisan test --filter=AttendanceScheduleMatcherTest` | 14 passed (38 assertions), 1.04s |
-| 2 | `php artisan test --filter=AttendanceScheduleMatchingTest` | 6 passed (84 assertions), 1.07s |
-| 3 | `php artisan test` | 150 passed (929 assertions), 3.71s |
-| 4 | `./vendor/bin/pint --test app/Services/AttendanceScheduleMatcher.php app/Http/Controllers/DataController.php app/Http/Controllers/Api/DataApiController.php` | `{"tool":"pint","result":"passed"}` |
-| 5 | `npm run build` | sukses, `✓ built in 2.15s` → `public/build/` |
+```
+"Total log:"
+5
+"Matches:"
+array:5 [
+  0 => null
+  2 => null
+  1 => null
+  3 => null
+  4 => null
+]
+```
 
-Verifikasi tambahan:
-- `./vendor/bin/pint` (format seluruh repo) → `{"tool":"pint","result":"passed"}`.
-- Uji UI Playwright pada `/data` (tugas #4): header "Mata Pelajaran" tampil; baris cocok menampilkan `Pemrograman Dasar - Rina Sari, S.Kom. · 08:00 - 09:00`; baris di luar jadwal menampilkan `—` → `UI_CHECK=passed`.
+### Data nyata saat diagnosis
 
-### Catatan cakupan
+- `log_akses`: 6 baris, seluruhnya `lokasi_id = 1` ("Labkom", jenis `lab`).
+- Scan terakhir (id 28–33): **Selasa 2026-11-17 pukul 13:21:42–13:33:12**.
+- `v_scan_lookup`: `0002612308` → tipe `siswa`, `kelas_id 1619` (X.1); `0006477330` → tipe `guru`.
+- `jadwal_ajaran`: hanya 1 baris (id 45) — `hari selasa`, `14:30:00–17:00:00`, `kelas_id 1619`, `guru_id 1820`, `mapel_id NULL`, `keterangan "Jadwal"`, `ruang_ajaran_id 119`.
+- `jadwal_pinjaman`: 0 baris.
+- `mapel`: 0 baris; guru 1820 juga tidak punya mapel.
+- `labkom`: 0 baris → `ruang_ajaran` 119 memiliki `labkom_id NULL` (satu-satunya ruangan).
 
-- Tidak ada perubahan `database/migrations/**`, `app/Models/**`, `routes/**`, `composer.json`, `package.json`, `AbsensiController`, maupun `LogAksesController`.
-- File baru: `app/Services/AttendanceScheduleMatcher.php`, `tests/Unit/Services/AttendanceScheduleMatcherTest.php`, `tests/Feature/AttendanceScheduleMatchingTest.php`.
-- File diubah: `app/Http/Controllers/DataController.php`, `app/Http/Controllers/Api/DataApiController.php`, `resources/js/Pages/Data/Index.jsx`, `plan.md`.
-- Pertanyaan terbuka §8 sengaja tidak dijawab (menunggu keputusan pemilik produk); implementasi menampilkan mapel dan guru sebagai dua field terpisah sehingga kedua opsi tetap mudah diterapkan.
+### Uji per dimensi pencocokan
+
+| Dimensi | Syarat matcher | Data dev | Status |
+|---|---|---|---|
+| Siapa (tipe) | `tipe = siswa` | 3 dari 6 scan adalah guru → ineligible (wajar); 3 scan siswa lolos tahap identitas | ✅ untuk baris siswa |
+| Kelas | `siswa.kelas_id = jadwal.kelas_id` | 1619 = 1619 | ✅ |
+| Kapan | `jam_mulai-30 <= scan <= jam_selesai+30` → 14:00–17:30 | scan 13:21–13:33, yaitu 27–69 menit sebelum 14:00 | ❌ semua di luar buffer |
+| Di mana | `ruang_ajaran.labkom.lokasi_id = log_akses.lokasi_id` | `labkom` kosong → `ruang_ajaran.labkom_id NULL`, lokasi tak dapat diresolusi | ❌ selalu gagal |
+| Mapel | `jadwal.mapel_id` → `mapel.nama_mapel` | `mapel_id NULL` dan tabel `mapel` kosong | ❌ tidak ada mapel formal |
+
+Simulasi ulang memakai scan siswa X.1 pada jam yang berada **di dalam** jadwal (14:40 dan 15:00, `lokasi_id 1`) tetap menghasilkan `null`. Ini membuktikan kegagalan bukan hanya soal waktu: relasi lokasi ruangan tidak terbentuk sehingga `bestCandidate()` menolak pada pengecekan `ruangAjaran?->labkom?->lokasi_id`.
+
+### Kesimpulan akar masalah (hipotesis §2.1)
+
+- **(a) berlaku** — jadwal aktif memakai `mapel_id NULL`; seluruh tabel `mapel` kosong, jadi tidak ada nama mapel formal yang bisa ditampilkan.
+- **(b) berlaku** — `Index.jsx` memakai kondisi kaku `{row.mapel ? ... : '—'}`, sehingga informasi guru/jam/keterangan ikut tersembunyi saat `mapel` null.
+- **(c) berlaku** — tabel `labkom` kosong sehingga `ruang_ajaran` 119 tidak punya `labkom_id`; matcher tidak pernah bisa mencocokkan lokasi reader. Ini penyebab dominan `matchBatch()` = `null`.
+- **(d) berlaku** — jadwal 14:30–17:00 sedangkan scan 13:21–13:33, di luar buffer ±30 menit.
+- **(e) tidak berlaku** — siswa pada log sudah memiliki `kelas_id` aktif dan cocok dengan jadwal.
+
+Jadi penyebab tidak munculnya mata pelajaran **bukan satu bug tunggal**: tidak ada scan yang cocok jadwal (c + d), dan kalaupun cocok tidak ada data mapel (a) serta UI menyembunyikan seluruh blok jadwal (b).
+
+### Implikasi untuk tugas berikutnya
+
+- Tugas #2 tetap perlu mengimplementasikan fallback §2.2 (mapel guru → `keterangan` → label sumber jadwal). Pada data dev saat ini `keterangan` berisi teks generik `"Jadwal"`, dan fallback mapel-guru juga belum menghasilkan apa pun karena tabel `mapel` kosong — hasilnya baru informatif setelah data master dilengkapi.
+- Tugas #4 wajib membuat kolom menampilkan blok jadwal saat `row.mapel || row.guru || row.jenis_jadwal` terisi, bukan hanya saat `row.mapel` ada.
+- Relasi `labkom`/`ruang_ajaran` dan data `mapel` adalah masalah **data**, bukan skema; perbaikannya di luar cakupan issue ini (tidak ada migrasi baru).
