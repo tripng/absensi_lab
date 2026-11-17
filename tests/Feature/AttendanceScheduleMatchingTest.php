@@ -16,6 +16,9 @@ use Illuminate\Support\Facades\DB;
  * Master data diambil dari MasterTablesSeeder (labkom, ruang_ajaran, kelas X.1,
  * guru, mapel Pemrograman Dasar, admin user), lalu ditambah satu siswa + kartu
  * RFID + jadwal reguler Senin 08:00–09:00.
+ *
+ * Sejak issue #27, bagian web juga menguji fallback nama mapel ketika jadwal
+ * tidak punya `mapel_id`: mapel guru PJ → `keterangan` → label sumber jadwal.
  */
 beforeEach(function () {
     $this->artisan('db:seed', ['--class' => MasterTablesSeeder::class]);
@@ -80,6 +83,38 @@ beforeEach(function () {
             'keterangan' => null,
             'status_sync' => 0,
         ]);
+    };
+
+    // Jadwal reguler tambahan (default Senin 10:00–11:00) untuk uji fallback.
+    $this->insertAjaran = function (array $override = []) {
+        return DB::table('jadwal_ajaran')->insertGetId(array_merge([
+            'hari' => 'senin',
+            'jam_mulai' => '10:00:00',
+            'jam_selesai' => '11:00:00',
+            'mapel_id' => null,
+            'ruang_ajaran_id' => $this->ruangId,
+            'kelas_id' => $this->kelasId,
+            'guru_id' => $this->guruId,
+            'keterangan' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ], $override));
+    };
+
+    // Guru baru tanpa mapel, untuk menguji fallback keterangan/label.
+    $this->createGuruTanpaMapel = function (string $nama, string $nip) {
+        $penggunaId = DB::table('pengguna')->insertGetId([
+            'tipe' => 'guru',
+            'nama' => $nama,
+            'status_aktif' => 'aktif',
+        ]);
+
+        DB::table('guru')->insert([
+            'id' => $penggunaId,
+            'nip' => $nip,
+        ]);
+
+        return $penggunaId;
     };
 
     $this->apiHeaders = function (): array {
@@ -201,4 +236,93 @@ it('prioritizes jadwal_pinjaman over jadwal_ajaran in the API response', functio
         ->assertJsonPath('data.0.guru', $this->guruNama)
         ->assertJsonPath('data.0.jenis_jadwal', 'pinjaman')
         ->assertJsonPath('data.0.jam_pelajaran', '08:00 - 09:00');
+});
+
+it('exposes the guru mapel fallback in the web table props when mapel_id is null', function () {
+    ($this->insertAjaran)([
+        'guru_id' => $this->guruId,
+        'keterangan' => 'Praktikum Guru',
+    ]);
+
+    ($this->insertScan)('FEATURE-MATCHER-SISWA', '2026-11-16 10:15:00');
+
+    $this->get('/data')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Data/Index')
+            ->has('absensi.data', 1)
+            ->where('absensi.data.0.mapel', $this->mapelNama)
+            ->where('absensi.data.0.guru', $this->guruNama)
+            ->where('absensi.data.0.jenis_jadwal', 'ajaran')
+            ->where('absensi.data.0.jam_pelajaran', '10:00 - 11:00')
+        );
+});
+
+it('exposes the schedule keterangan fallback in the web table props', function () {
+    $guruTanpaMapelId = ($this->createGuruTanpaMapel)('Guru Tanpa Mapel Feature', 'FEATURE-NIP-NO-MAPEL');
+
+    ($this->insertAjaran)([
+        'guru_id' => $guruTanpaMapelId,
+        'keterangan' => 'Praktikum Jaringan',
+    ]);
+
+    ($this->insertScan)('FEATURE-MATCHER-SISWA', '2026-11-16 10:15:00');
+
+    $this->get('/data')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Data/Index')
+            ->has('absensi.data', 1)
+            ->where('absensi.data.0.mapel', 'Praktikum Jaringan')
+            ->where('absensi.data.0.guru', 'Guru Tanpa Mapel Feature')
+            ->where('absensi.data.0.jenis_jadwal', 'ajaran')
+        );
+});
+
+it('exposes the recurring schedule label in the web table props when all mapel sources are empty', function () {
+    $guruTanpaMapelId = ($this->createGuruTanpaMapel)('Guru Label Reguler', 'FEATURE-NIP-LABEL');
+
+    ($this->insertAjaran)([
+        'guru_id' => $guruTanpaMapelId,
+        'keterangan' => null,
+    ]);
+
+    ($this->insertScan)('FEATURE-MATCHER-SISWA', '2026-11-16 10:15:00');
+
+    $this->get('/data')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Data/Index')
+            ->has('absensi.data', 1)
+            ->where('absensi.data.0.mapel', 'Jadwal Lab Reguler')
+            ->where('absensi.data.0.jenis_jadwal', 'ajaran')
+        );
+});
+
+it('exposes the pinjaman label in the web table props when a one-time schedule has no mapel', function () {
+    DB::table('jadwal_pinjaman')->insert([
+        'mapel_id' => null,
+        'peminjam_user_id' => User::where('email', 'admin@absensi.com')->value('id'),
+        'ruang_ajaran_id' => $this->ruangId,
+        'kelas_id' => $this->kelasId,
+        'tanggal' => '2026-11-16',
+        'jam_mulai' => '13:00:00',
+        'jam_selesai' => '14:00:00',
+        'keterangan' => null,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    ($this->insertScan)('FEATURE-MATCHER-SISWA', '2026-11-16 13:15:00');
+
+    $this->get('/data')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Data/Index')
+            ->has('absensi.data', 1)
+            ->where('absensi.data.0.mapel', 'Peminjaman Lab')
+            ->where('absensi.data.0.guru', null)
+            ->where('absensi.data.0.jenis_jadwal', 'pinjaman')
+            ->where('absensi.data.0.jam_pelajaran', '13:00 - 14:00')
+        );
 });
