@@ -19,6 +19,10 @@ uses(TestCase::class, RefreshDatabase::class);
  *
  * Sejak issue #27, file ini juga menguji fallback nama mapel saat
  * `mapel_id` NULL: mapel guru PJ → `keterangan` → label sumber jadwal.
+ *
+ * Sejak issue #28, ditambah skenario ruangan manual tanpa `labkom_id`
+ * (`ruang_ajaran.labkom_id` NULL), buffer masuk 60 menit, dan jadwal nyata
+ * kelas X.1 dengan `mapel_id` NULL + `keterangan` "test".
  */
 beforeEach(function () {
     $this->matcher = new AttendanceScheduleMatcher;
@@ -47,13 +51,13 @@ beforeEach(function () {
     ]);
 
     $this->kelasId = DB::table('kelas')->insertGetId([
-        'nama_kelas' => 'T.1',
+        'nama_kelas' => 'X.1',
         'tingkat' => 'X',
         'tahun_ajaran' => '2026/2027',
     ]);
 
     $this->kelasLainId = DB::table('kelas')->insertGetId([
-        'nama_kelas' => 'T.2',
+        'nama_kelas' => 'X.2',
         'tingkat' => 'X',
         'tahun_ajaran' => '2026/2027',
     ]);
@@ -143,6 +147,15 @@ beforeEach(function () {
             'created_at' => now(),
             'updated_at' => now(),
         ], $override));
+    };
+
+    // Helper ruangan manual tanpa labkom (kasus nyata issue #28).
+    $this->insertRuangManual = function (string $nama) {
+        return DB::table('ruang_ajaran')->insertGetId([
+            'labkom_id' => null,
+            'nama_ruangan' => $nama,
+            'kapasitas' => 40,
+        ]);
     };
 });
 
@@ -418,4 +431,115 @@ it('keeps the explicit mapel ahead of the guru mapel fallback', function () {
         ->mapel->toBe('Mapel Pinjaman')
         ->mapel_id->toBe($this->mapelPinjamanId)
         ->guru->toBe('Guru Mapel');
+});
+
+it('matches a manual room schedule through reader name overlap when labkom_id is null', function () {
+    $readerLokasiId = DB::table('lokasi')->insertGetId([
+        'nama_lokasi' => 'Labkom',
+        'jenis' => 'lab',
+    ]);
+
+    // Lokasi lab kedua agar keberhasilan bukan karena fallback "satu-satunya lab".
+    DB::table('lokasi')->insert([
+        'nama_lokasi' => 'Labkom Cadangan',
+        'jenis' => 'lab',
+    ]);
+
+    $ruangManualId = ($this->insertRuangManual)('Labkomputer');
+
+    ($this->insertJadwalAjaran)([
+        'ruang_ajaran_id' => $ruangManualId,
+        'guru_id' => $this->guruId,
+    ]);
+
+    $result = $this->matcher->matchOne(($this->scan)('10:15', [
+        'lokasi_id' => $readerLokasiId,
+    ]));
+
+    expect($result)
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('ajaran')
+        ->ruang_ajaran_id->toBe($ruangManualId)
+        ->mapel->toBe('Mapel Reguler')
+        ->dalam_buffer->toBeTrue();
+});
+
+it('falls back to the only lab location for a manual room with an unrelated name', function () {
+    $ruangManualId = ($this->insertRuangManual)('Ruang Server');
+
+    ($this->insertJadwalAjaran)([
+        'ruang_ajaran_id' => $ruangManualId,
+    ]);
+
+    $result = $this->matcher->matchOne(($this->scan)('10:15'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->ruang_ajaran_id->toBe($ruangManualId)
+        ->jam_mulai->toBe('10:00');
+});
+
+it('rejects a manual room schedule when the reader is not a lab location', function () {
+    $ruangManualId = ($this->insertRuangManual)('Labkomputer');
+
+    ($this->insertJadwalAjaran)([
+        'ruang_ajaran_id' => $ruangManualId,
+    ]);
+
+    $result = $this->matcher->matchOne(($this->scan)('10:15', [
+        'lokasi_id' => $this->lokasiLainId,
+    ]));
+
+    expect($result)->toBeNull();
+});
+
+it('matches an X.1 scan within the 60-minute entry buffer of a 15:00 lesson', function () {
+    ($this->insertJadwalAjaran)([
+        'jam_mulai' => '15:00:00',
+        'jam_selesai' => '17:00:00',
+    ]);
+
+    // Kasus nyata issue #28: scan 14:06 untuk jadwal mulai 15:00.
+    $result = $this->matcher->matchOne(($this->scan)('14:06'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('ajaran')
+        ->kelas_id->toBe($this->kelasId)
+        ->jam_mulai->toBe('15:00')
+        ->jam_selesai->toBe('17:00')
+        ->dalam_buffer->toBeFalse();
+});
+
+it('rejects a scan just outside the 60-minute entry buffer', function () {
+    ($this->insertJadwalAjaran)([
+        'jam_mulai' => '15:00:00',
+        'jam_selesai' => '17:00:00',
+    ]);
+
+    // 13:59 adalah 61 menit sebelum jam mulai.
+    expect($this->matcher->matchOne(($this->scan)('13:59')))->toBeNull();
+});
+
+it('shows the keterangan for a real-world style manual room scan without mapel_id', function () {
+    $ruangManualId = ($this->insertRuangManual)('Labkomputer');
+
+    ($this->insertJadwalAjaran)([
+        'ruang_ajaran_id' => $ruangManualId,
+        'guru_id' => $this->guruOverrideId,
+        'keterangan' => 'test',
+        'jam_mulai' => '15:00:00',
+        'jam_selesai' => '17:00:00',
+    ]);
+
+    $result = $this->matcher->matchOne(($this->scan)('15:05'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('ajaran')
+        ->mapel_id->toBeNull()
+        ->mapel->toBe('test')
+        ->guru->toBe('Guru PJ Jadwal')
+        ->kelas_id->toBe($this->kelasId)
+        ->dalam_buffer->toBeTrue();
 });
