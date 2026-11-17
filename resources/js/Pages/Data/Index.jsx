@@ -191,6 +191,7 @@ export default function DataIndex({ absensi = { data: [], meta: {}, filters: {} 
                     <th className="px-space-md py-space-sm text-left font-label-md font-medium text-on-surface">Tipe</th>
                     <th className="px-space-md py-space-sm text-left font-label-md font-medium text-on-surface">ID (NISN/NIP)</th>
                     <th className="px-space-md py-space-sm text-left font-label-md font-medium text-on-surface">Kelas</th>
+                    <th className="px-space-md py-space-sm text-left font-label-md font-medium text-on-surface">Mata Pelajaran</th>
                     <th className="px-space-md py-space-sm text-left font-label-md font-medium text-on-surface">Jenis</th>
                     <th className="px-space-md py-space-sm text-left font-label-md font-medium text-on-surface">Status</th>
                   </tr>
@@ -198,7 +199,7 @@ export default function DataIndex({ absensi = { data: [], meta: {}, filters: {} 
                 <tbody className="divide-y divide-outline-variant bg-surface-container-lowest">
                   {searched.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="px-space-md py-space-lg text-center text-on-surface-variant">
+                      <td colSpan={9} className="px-space-md py-space-lg text-center text-on-surface-variant">
                         Tidak ada data.
                       </td>
                     </tr>
@@ -217,6 +218,26 @@ export default function DataIndex({ absensi = { data: [], meta: {}, filters: {} 
                           <td className="px-space-md py-space-sm font-label-sm">{renderCell(row, 'tipe')}</td>
                           <td className="px-space-md py-space-sm font-label-sm">{renderCell(row, 'id_pengguna')}</td>
                           <td className="px-space-md py-space-sm font-label-sm">{renderCell(row, 'kelas')}</td>
+                          <td className="px-space-md py-space-sm font-label-sm">
+                            {row.mapel ? (
+                              <div className="flex flex-col">
+                                <span className="text-on-surface font-medium">
+                                  {row.mapel}
+                                  {row.jenis_jadwal === 'pinjaman' && (
+                                    <span className="ml-space-xs inline-block px-space-xs rounded-full bg-secondary-container text-on-secondary-container font-label-sm font-medium">
+                                      Pinjaman
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="text-on-surface-variant text-xs">
+                                  {row.guru || '—'}
+                                  {row.jam_pelajaran ? ` · ${row.jam_pelajaran}` : ''}
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-on-surface-variant">—</span>
+                            )}
+                          </td>
                           <td className="px-space-md py-space-sm font-label-sm">{renderCell(row, 'jenis')}</td>
                           <td className="px-space-md py-space-sm">
                             <span
