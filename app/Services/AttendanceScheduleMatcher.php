@@ -1,0 +1,472 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\JadwalAjaran;
+use App\Models\JadwalPinjaman;
+use Carbon\CarbonImmutable;
+use DateTimeInterface;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Dynamic Schedule Matcher (issue #26, Fase 1).
+ *
+ * Menghubungkan baris `log_akses` dengan jadwal lab aktif tanpa mengubah skema
+ * database. Pencocokan dilakukan saat runtime dengan urutan prioritas:
+ *
+ *   1. `jadwal_pinjaman` — jadwal insidental, dicocokkan lewat `tanggal` scan.
+ *   2. `jadwal_ajaran`   — jadwal reguler mingguan, dicocokkan lewat nama hari.
+ *
+ * Sebuah scan dianggap valid bila memenuhi tiga dimensi:
+ *
+ *   - Siapa : hanya `pengguna.tipe = 'siswa'` dan `siswa.kelas_id` sama dengan
+ *             `jadwal.kelas_id`.
+ *   - Di mana: `log_akses.lokasi_id` harus sama dengan `labkom.lokasi_id` dari
+ *             `ruang_ajaran` yang dipakai jadwal (`ruang_ajaran.labkom_id`).
+ *   - Kapan : waktu scan berada dalam rentang jam pelajaran dengan toleransi
+ *             ±30 menit (`jam_mulai - 30 <= scan <= jam_selesai + 30`).
+ *
+ * `matchOne()` dan `matchBatch()` sama-sama memakai eager-loading jadwal,
+ * ruangan, labkom, mapel, dan guru sehingga aman dipakai untuk tabel berpaginasi
+ * tanpa masalah N+1.
+ */
+class AttendanceScheduleMatcher
+{
+    /**
+     * Toleransi waktu (menit) sebelum jam mulai dan sesudah jam selesai.
+     */
+    public const BUFFER_MINUTES = 30;
+
+    /**
+     * Zona waktu yang dipakai untuk menafsirkan epoch `waktu_scan` dan jam
+     * pelajaran. Mengikuti tampilan absensi yang sudah ada.
+     */
+    public const TIMEZONE = 'Asia/Jakarta';
+
+    /**
+     * Nama hari Carbon (0 = Minggu) → nilai enum `jadwal_ajaran.hari`.
+     *
+     * @var array<int, string>
+     */
+    private const HARI = [
+        0 => 'minggu',
+        1 => 'senin',
+        2 => 'selasa',
+        3 => 'rabu',
+        4 => 'kamis',
+        5 => 'jumat',
+        6 => 'sabtu',
+    ];
+
+    /**
+     * Cocokkan satu baris scan dengan jadwal aktif.
+     *
+     * Scan dapat berupa array atau objek (mis. model `LogAkses`) dengan kunci:
+     * `uid`, `lokasi_id`, `waktu_scan`, dan opsional `tipe`, `kelas_id`.
+     * Bila `tipe`/`kelas_id` tidak tersedia, service akan melengkapinya dari
+     * view `v_scan_lookup` berdasarkan `uid`.
+     *
+     * @return array<string, mixed>|null Null bila scan bukan siswa atau tidak
+     *                                   ada jadwal yang cocok.
+     */
+    public function matchOne(array|object $scan): ?array
+    {
+        $results = $this->matchBatch([$scan]);
+
+        return $results[0] ?? null;
+    }
+
+    /**
+     * Cocokkan sekumpulan scan sekaligus dengan eager-loading jadwal.
+     *
+     * Kunci (key) array masukan dipertahankan pada hasil, sehingga pemanggil
+     * dapat memetakan hasil kembali ke baris aslinya. Nilai `null` menandakan
+     * scan tidak memperoleh jadwal (bukan siswa, di luar buffer, beda kelas,
+     * atau beda lokasi reader).
+     *
+     * @param  iterable<int|string, array|object>  $scans
+     * @return array<int|string, array<string, mixed>|null>
+     */
+    public function matchBatch(iterable $scans): array
+    {
+        $normalized = [];
+
+        foreach ($scans as $key => $scan) {
+            $normalized[$key] = $this->normalizeScan($scan);
+        }
+
+        if ($normalized === []) {
+            return [];
+        }
+
+        $this->hydrateIdentities($normalized);
+
+        $results = [];
+        $eligible = [];
+
+        foreach ($normalized as $key => $scan) {
+            $eligible[$key] = $scan['tipe'] === 'siswa'
+                && $scan['kelas_id'] !== null
+                && $scan['lokasi_id'] !== null
+                && $scan['date'] !== null
+                && $scan['minutes'] !== null;
+
+            if (! $eligible[$key]) {
+                $results[$key] = null;
+            }
+        }
+
+        $eligibleScans = array_filter(
+            $normalized,
+            fn (string|int $key) => $eligible[$key],
+            ARRAY_FILTER_USE_KEY
+        );
+
+        if ($eligibleScans === []) {
+            return $results;
+        }
+
+        [$pinjamanBySlot, $ajaranBySlot] = $this->loadSchedules($eligibleScans);
+
+        foreach ($eligibleScans as $key => $scan) {
+            $results[$key] = $this->matchScan($scan, $pinjamanBySlot, $ajaranBySlot);
+        }
+
+        return $results;
+    }
+
+    /**
+     * Normalisasi satu baris scan menjadi struktur internal.
+     *
+     * @return array<string, mixed>
+     */
+    private function normalizeScan(array|object $scan): array
+    {
+        $get = static function (string $key) use ($scan) {
+            if (is_array($scan)) {
+                return $scan[$key] ?? null;
+            }
+
+            return $scan->{$key} ?? null;
+        };
+
+        $waktuScan = $get('waktu_scan');
+        $moment = $this->toMoment($waktuScan);
+
+        $lokasiId = $get('lokasi_id');
+        $kelasId = $get('kelas_id');
+        $tipe = $get('tipe');
+
+        return [
+            'uid' => $get('uid'),
+            'lokasi_id' => is_numeric($lokasiId) ? (int) $lokasiId : null,
+            'kelas_id' => is_numeric($kelasId) ? (int) $kelasId : null,
+            'tipe' => is_string($tipe) && $tipe !== '' ? $tipe : null,
+            'waktu_scan' => $waktuScan,
+            'date' => $moment?->format('Y-m-d'),
+            'day' => $moment ? self::HARI[$moment->dayOfWeek] : null,
+            'minutes' => $moment ? ($moment->hour * 60) + $moment->minute : null,
+        ];
+    }
+
+    /**
+     * Ubah nilai `waktu_scan` menjadi CarbonImmutable di zona waktu aplikasi.
+     *
+     * Mendukung epoch numerik (format utama API scanner) dan string tanggal
+     * `Y-m-d H:i:s` (mis. hasil konversi controller) agar service tetap bisa
+     * dipakai di kedua titik integrasi.
+     */
+    private function toMoment(mixed $value): ?CarbonImmutable
+    {
+        if ($value instanceof DateTimeInterface) {
+            return CarbonImmutable::instance($value)->setTimezone(self::TIMEZONE);
+        }
+
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        if (is_int($value) || (is_string($value) && preg_match('/^\d+$/', $value) === 1)) {
+            return CarbonImmutable::createFromTimestamp((int) $value, self::TIMEZONE);
+        }
+
+        if (! is_string($value)) {
+            return null;
+        }
+
+        try {
+            return CarbonImmutable::parse($value, self::TIMEZONE);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Lengkapi `tipe` dan `kelas_id` dari `v_scan_lookup` dalam satu query.
+     *
+     * @param  array<int|string, array<string, mixed>>  $scans
+     */
+    private function hydrateIdentities(array &$scans): void
+    {
+        $uids = [];
+
+        foreach ($scans as $scan) {
+            $needsLookup = $scan['uid'] !== null
+                && ($scan['tipe'] === null
+                    || ($scan['tipe'] === 'siswa' && $scan['kelas_id'] === null));
+
+            if ($needsLookup) {
+                $uids[(string) $scan['uid']] = true;
+            }
+        }
+
+        if ($uids === []) {
+            return;
+        }
+
+        /** @var Collection<string, object> $lookup */
+        $lookup = DB::table('v_scan_lookup')
+            ->whereIn('uid', array_keys($uids))
+            ->get(['uid', 'tipe', 'kelas_id'])
+            ->keyBy('uid');
+
+        foreach ($scans as $index => $scan) {
+            if ($scan['uid'] === null) {
+                continue;
+            }
+
+            $row = $lookup->get((string) $scan['uid']);
+
+            if ($row === null) {
+                continue;
+            }
+
+            if ($scans[$index]['tipe'] === null) {
+                $scans[$index]['tipe'] = $row->tipe;
+            }
+
+            if ($scans[$index]['kelas_id'] === null && $row->tipe === 'siswa') {
+                $scans[$index]['kelas_id'] = is_numeric($row->kelas_id)
+                    ? (int) $row->kelas_id
+                    : null;
+            }
+        }
+    }
+
+    /**
+     * Muat seluruh jadwal relevan untuk rentang tanggal & hari pada batch.
+     *
+     * @param  array<int|string, array<string, mixed>>  $scans
+     * @return array{0: Collection<string, Collection<int, JadwalPinjaman>>, 1: Collection<string, Collection<int, JadwalAjaran>>}
+     */
+    private function loadSchedules(array $scans): array
+    {
+        $dates = array_values(array_unique(array_column($scans, 'date')));
+        $days = array_values(array_unique(array_column($scans, 'day')));
+
+        $pinjaman = JadwalPinjaman::query()
+            ->with(['mapel.guru.pengguna', 'ruangAjaran.labkom'])
+            ->whereBetween('tanggal', [min($dates), max($dates)])
+            ->get()
+            ->groupBy(fn (JadwalPinjaman $jadwal) => $this->pinjamanSlot($jadwal));
+
+        $ajaran = JadwalAjaran::query()
+            ->with(['mapel.guru.pengguna', 'guru.pengguna', 'ruangAjaran.labkom'])
+            ->whereIn('hari', $days)
+            ->get()
+            ->groupBy(fn (JadwalAjaran $jadwal) => $this->ajaranSlot($jadwal));
+
+        return [$pinjaman, $ajaran];
+    }
+
+    /**
+     * Kunci grup jadwal pinjaman: `tanggal|kelas_id`.
+     */
+    private function pinjamanSlot(JadwalPinjaman $jadwal): string
+    {
+        return $jadwal->getRawOriginal('tanggal').'|'.(int) $jadwal->kelas_id;
+    }
+
+    /**
+     * Kunci grup jadwal ajaran: `hari|kelas_id`.
+     */
+    private function ajaranSlot(JadwalAjaran $jadwal): string
+    {
+        return (string) $jadwal->getRawOriginal('hari').'|'.(int) $jadwal->kelas_id;
+    }
+
+    /**
+     * Cari jadwal terbaik: pinjaman lebih dulu, lalu reguler.
+     *
+     * @param  array<string, mixed>  $scan
+     * @param  Collection<string, Collection<int, JadwalPinjaman>>  $pinjamanBySlot
+     * @param  Collection<string, Collection<int, JadwalAjaran>>  $ajaranBySlot
+     * @return array<string, mixed>|null
+     */
+    private function matchScan(array $scan, Collection $pinjamanBySlot, Collection $ajaranBySlot): ?array
+    {
+        $pinjaman = $pinjamanBySlot->get($scan['date'].'|'.$scan['kelas_id'], collect());
+        $best = $this->bestCandidate($pinjaman, $scan);
+
+        if ($best !== null) {
+            return $this->formatResult('pinjaman', $best, $scan);
+        }
+
+        $ajaran = $ajaranBySlot->get($scan['day'].'|'.$scan['kelas_id'], collect());
+        $best = $this->bestCandidate($ajaran, $scan);
+
+        if ($best !== null) {
+            return $this->formatResult('ajaran', $best, $scan);
+        }
+
+        return null;
+    }
+
+    /**
+     * Pilih kandidat jadwal yang lolos validasi ruangan + buffer waktu.
+     *
+     * Bila lebih dari satu jadwal cocok (mis. dua jam pelajaran berurutan),
+     * dipilih yang paling dekat dengan waktu scan; bila jaraknya sama, jadwal
+     * yang paling baru dimulai diutamakan.
+     *
+     * @param  Collection<int, JadwalPinjaman|JadwalAjaran>  $schedules
+     * @param  array<string, mixed>  $scan
+     * @return array{jadwal: JadwalPinjaman|JadwalAjaran, within: bool, distance: int, mulai: int}|null
+     */
+    private function bestCandidate(Collection $schedules, array $scan): ?array
+    {
+        $best = null;
+
+        foreach ($schedules as $jadwal) {
+            $lokasiId = $jadwal->ruangAjaran?->labkom?->lokasi_id;
+
+            if ($lokasiId === null || (int) $lokasiId !== $scan['lokasi_id']) {
+                continue;
+            }
+
+            $mulai = $this->toMinutes($jadwal->getRawOriginal('jam_mulai'));
+            $selesai = $this->toMinutes($jadwal->getRawOriginal('jam_selesai'));
+
+            if ($mulai === null || $selesai === null || $mulai > $selesai) {
+                continue;
+            }
+
+            $menitScan = $scan['minutes'];
+
+            if ($menitScan < $mulai - self::BUFFER_MINUTES
+                || $menitScan > $selesai + self::BUFFER_MINUTES) {
+                continue;
+            }
+
+            $within = $menitScan >= $mulai && $menitScan <= $selesai;
+            $distance = $within
+                ? 0
+                : min(abs($menitScan - $mulai), abs($menitScan - $selesai));
+
+            $candidate = [
+                'jadwal' => $jadwal,
+                'within' => $within,
+                'distance' => $distance,
+                'mulai' => $mulai,
+            ];
+
+            if ($best === null || $this->isBetter($candidate, $best)) {
+                $best = $candidate;
+            }
+        }
+
+        return $best;
+    }
+
+    /**
+     * @param  array{jadwal: mixed, within: bool, distance: int, mulai: int}  $candidate
+     * @param  array{jadwal: mixed, within: bool, distance: int, mulai: int}  $current
+     */
+    private function isBetter(array $candidate, array $current): bool
+    {
+        if ($candidate['distance'] !== $current['distance']) {
+            return $candidate['distance'] < $current['distance'];
+        }
+
+        if ($candidate['within'] !== $current['within']) {
+            return $candidate['within'];
+        }
+
+        if ($candidate['mulai'] !== $current['mulai']) {
+            return $candidate['mulai'] > $current['mulai'];
+        }
+
+        return $candidate['jadwal']->getKey() < $current['jadwal']->getKey();
+    }
+
+    /**
+     * Susun hasil pencocokan yang siap disematkan ke response web/API.
+     *
+     * @param  'pinjaman'|'ajaran'  $source
+     * @param  array{jadwal: JadwalPinjaman|JadwalAjaran, within: bool, distance: int, mulai: int}  $candidate
+     * @param  array<string, mixed>  $scan
+     * @return array<string, mixed>
+     */
+    private function formatResult(string $source, array $candidate, array $scan): array
+    {
+        $jadwal = $candidate['jadwal'];
+        $mapel = $jadwal->mapel;
+
+        $guru = $source === 'ajaran'
+            ? ($jadwal->guru ?? $mapel?->guru)
+            : $mapel?->guru;
+
+        return [
+            'jenis_jadwal' => $source,
+            'jadwal_id' => (int) $jadwal->getKey(),
+            'mapel_id' => $mapel?->id !== null ? (int) $mapel->id : null,
+            'mapel' => $mapel?->nama_mapel,
+            'guru_id' => $guru?->id !== null ? (int) $guru->id : null,
+            'guru' => $guru?->pengguna?->nama,
+            'kelas_id' => (int) $jadwal->kelas_id,
+            'ruang_ajaran_id' => $jadwal->ruang_ajaran_id !== null
+                ? (int) $jadwal->ruang_ajaran_id
+                : null,
+            'tanggal' => $scan['date'],
+            'jam_mulai' => $this->formatMinutes($this->toMinutes($jadwal->getRawOriginal('jam_mulai'))),
+            'jam_selesai' => $this->formatMinutes($this->toMinutes($jadwal->getRawOriginal('jam_selesai'))),
+            'dalam_buffer' => $candidate['within'],
+        ];
+    }
+
+    /**
+     * Ubah `HH:MM[:SS]` menjadi jumlah menit sejak tengah malam.
+     */
+    private function toMinutes(mixed $value): ?int
+    {
+        if ($value instanceof DateTimeInterface) {
+            return ((int) $value->format('H') * 60) + (int) $value->format('i');
+        }
+
+        if (! is_string($value) || preg_match('/^(\d{1,2}):(\d{2})/', $value, $matches) !== 1) {
+            return null;
+        }
+
+        $hours = (int) $matches[1];
+        $minutes = (int) $matches[2];
+
+        if ($hours > 23 || $minutes > 59) {
+            return null;
+        }
+
+        return ($hours * 60) + $minutes;
+    }
+
+    /**
+     * Ubah jumlah menit menjadi format `HH:MM`.
+     */
+    private function formatMinutes(?int $minutes): ?string
+    {
+        if ($minutes === null) {
+            return null;
+        }
+
+        return sprintf('%02d:%02d', intdiv($minutes, 60), $minutes % 60);
+    }
+}
