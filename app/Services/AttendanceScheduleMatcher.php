@@ -2,8 +2,10 @@
 
 namespace App\Services;
 
+use App\Models\Guru;
 use App\Models\JadwalAjaran;
 use App\Models\JadwalPinjaman;
+use App\Models\Mapel;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
 use Illuminate\Support\Collection;
@@ -30,6 +32,11 @@ use Illuminate\Support\Facades\DB;
  * `matchOne()` dan `matchBatch()` sama-sama memakai eager-loading jadwal,
  * ruangan, labkom, mapel, dan guru sehingga aman dipakai untuk tabel berpaginasi
  * tanpa masalah N+1.
+ *
+ * Nama mata pelajaran diselesaikan bertingkat (issue #27): mapel formal pada
+ * jadwal → mapel pertama milik guru PJ → teks `keterangan` jadwal → label
+ * sumber jadwal ("Jadwal Lab Reguler"/"Peminjaman Lab"). Dengan begitu baris
+ * yang cocok selalu punya teks informatif meskipun `mapel_id` NULL.
  */
 class AttendanceScheduleMatcher
 {
@@ -272,7 +279,7 @@ class AttendanceScheduleMatcher
             ->groupBy(fn (JadwalPinjaman $jadwal) => $this->pinjamanSlot($jadwal));
 
         $ajaran = JadwalAjaran::query()
-            ->with(['mapel.guru.pengguna', 'guru.pengguna', 'ruangAjaran.labkom'])
+            ->with(['mapel.guru.pengguna', 'guru.pengguna', 'guru.mapel', 'ruangAjaran.labkom'])
             ->whereIn('hari', $days)
             ->get()
             ->groupBy(fn (JadwalAjaran $jadwal) => $this->ajaranSlot($jadwal));
@@ -421,7 +428,7 @@ class AttendanceScheduleMatcher
             'jenis_jadwal' => $source,
             'jadwal_id' => (int) $jadwal->getKey(),
             'mapel_id' => $mapel?->id !== null ? (int) $mapel->id : null,
-            'mapel' => $mapel?->nama_mapel,
+            'mapel' => $this->resolveMapelName($jadwal, $mapel, $guru, $source),
             'guru_id' => $guru?->id !== null ? (int) $guru->id : null,
             'guru' => $guru?->pengguna?->nama,
             'kelas_id' => (int) $jadwal->kelas_id,
@@ -433,6 +440,42 @@ class AttendanceScheduleMatcher
             'jam_selesai' => $this->formatMinutes($this->toMinutes($jadwal->getRawOriginal('jam_selesai'))),
             'dalam_buffer' => $candidate['within'],
         ];
+    }
+
+    /**
+     * Tentukan nama mata pelajaran yang ditampilkan untuk sebuah jadwal.
+     *
+     * Urutan fallback (issue #27 §2.2):
+     *   1. `mapel_id` eksplisit → `mapel.nama_mapel`;
+     *   2. mapel pertama milik guru PJ jadwal (bila `mapel_id` NULL);
+     *   3. teks `keterangan` jadwal (tujuan/alasan pemakaian lab);
+     *   4. label sumber jadwal sebagai penanda informatif terakhir.
+     *
+     * @param  'pinjaman'|'ajaran'  $source
+     */
+    private function resolveMapelName(
+        JadwalPinjaman|JadwalAjaran $jadwal,
+        ?Mapel $mapel,
+        ?Guru $guru,
+        string $source
+    ): string {
+        if ($mapel?->nama_mapel !== null && trim($mapel->nama_mapel) !== '') {
+            return $mapel->nama_mapel;
+        }
+
+        $mapelGuru = $guru?->mapel?->sortBy('id')->first();
+
+        if ($mapelGuru?->nama_mapel !== null && trim($mapelGuru->nama_mapel) !== '') {
+            return $mapelGuru->nama_mapel;
+        }
+
+        $keterangan = $jadwal->keterangan;
+
+        if (is_string($keterangan) && trim($keterangan) !== '') {
+            return trim($keterangan);
+        }
+
+        return $source === 'pinjaman' ? 'Peminjaman Lab' : 'Jadwal Lab Reguler';
     }
 
     /**
