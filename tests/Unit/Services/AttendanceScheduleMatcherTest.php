@@ -16,6 +16,9 @@ uses(TestCase::class, RefreshDatabase::class);
  * 08:00–09:00.
  *
  * `v_scan_lookup` ikut diuji lewat skenario scan yang hanya membawa uid.
+ *
+ * Sejak issue #27, file ini juga menguji fallback nama mapel saat
+ * `mapel_id` NULL: mapel guru PJ → `keterangan` → label sumber jadwal.
  */
 beforeEach(function () {
     $this->matcher = new AttendanceScheduleMatcher;
@@ -125,6 +128,22 @@ beforeEach(function () {
         'kelas_id' => $this->kelasId,
         'waktu_scan' => ($this->at)($time),
     ], $override);
+
+    // Helper jadwal reguler tambahan (default 10:00–11:00) untuk uji fallback.
+    $this->insertJadwalAjaran = function (array $override = []) {
+        return DB::table('jadwal_ajaran')->insertGetId(array_merge([
+            'hari' => 'senin',
+            'jam_mulai' => '10:00:00',
+            'jam_selesai' => '11:00:00',
+            'mapel_id' => null,
+            'ruang_ajaran_id' => $this->ruangId,
+            'kelas_id' => $this->kelasId,
+            'guru_id' => $this->guruOverrideId,
+            'keterangan' => null,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ], $override));
+    };
 });
 
 it('matches a scan exactly inside the lesson time', function () {
@@ -284,4 +303,119 @@ it('matches a batch while preserving keys and null results', function () {
         ->and($results['cocok']['mapel'])->toBe('Mapel Reguler')
         ->and($results['luar'])->toBeNull()
         ->and($results['guru'])->toBeNull();
+});
+
+it('falls back to the first mapel taught by the schedule guru when mapel_id is null', function () {
+    ($this->insertJadwalAjaran)([
+        'guru_id' => $this->guruId,
+        'keterangan' => 'Praktikum Guru',
+    ]);
+
+    $result = $this->matcher->matchOne(($this->scan)('10:15'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('ajaran')
+        ->mapel->toBe('Mapel Reguler')
+        ->mapel_id->toBeNull()
+        ->guru->toBe('Guru Mapel')
+        ->jam_mulai->toBe('10:00')
+        ->jam_selesai->toBe('11:00');
+});
+
+it('falls back to the schedule keterangan when neither mapel nor guru mapel exists', function () {
+    ($this->insertJadwalAjaran)([
+        'keterangan' => 'Praktikum Jaringan',
+    ]);
+
+    $result = $this->matcher->matchOne(($this->scan)('10:15'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->mapel->toBe('Praktikum Jaringan')
+        ->mapel_id->toBeNull()
+        ->guru->toBe('Guru PJ Jadwal');
+});
+
+it('uses the recurring schedule label when mapel and keterangan are absent', function () {
+    ($this->insertJadwalAjaran)();
+
+    $result = $this->matcher->matchOne(($this->scan)('10:15'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('ajaran')
+        ->mapel->toBe('Jadwal Lab Reguler')
+        ->mapel_id->toBeNull();
+});
+
+it('falls back to keterangan for a pinjaman without mapel_id', function () {
+    DB::table('jadwal_pinjaman')->insert([
+        'mapel_id' => null,
+        'peminjam_user_id' => DB::table('users')->insertGetId([
+            'name' => 'Peminjam Fallback Keterangan',
+            'email' => 'peminjam.fallback.keterangan@example.test',
+            'password' => 'x',
+        ]),
+        'ruang_ajaran_id' => $this->ruangId,
+        'kelas_id' => $this->kelasId,
+        'tanggal' => '2026-11-16',
+        'jam_mulai' => '13:00:00',
+        'jam_selesai' => '14:00:00',
+        'keterangan' => 'Praktikum Jaringan',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $result = $this->matcher->matchOne(($this->scan)('13:15'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('pinjaman')
+        ->mapel->toBe('Praktikum Jaringan')
+        ->mapel_id->toBeNull()
+        ->guru->toBeNull();
+});
+
+it('uses the pinjaman label when a one-time schedule has no mapel or keterangan', function () {
+    DB::table('jadwal_pinjaman')->insert([
+        'mapel_id' => null,
+        'peminjam_user_id' => DB::table('users')->insertGetId([
+            'name' => 'Peminjam Fallback Label',
+            'email' => 'peminjam.fallback.label@example.test',
+            'password' => 'x',
+        ]),
+        'ruang_ajaran_id' => $this->ruangId,
+        'kelas_id' => $this->kelasId,
+        'tanggal' => '2026-11-16',
+        'jam_mulai' => '13:00:00',
+        'jam_selesai' => '14:00:00',
+        'keterangan' => null,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $result = $this->matcher->matchOne(($this->scan)('13:15'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('pinjaman')
+        ->mapel->toBe('Peminjaman Lab')
+        ->mapel_id->toBeNull()
+        ->guru->toBeNull();
+});
+
+it('keeps the explicit mapel ahead of the guru mapel fallback', function () {
+    ($this->insertJadwalAjaran)([
+        'mapel_id' => $this->mapelPinjamanId,
+        'guru_id' => $this->guruId,
+    ]);
+
+    $result = $this->matcher->matchOne(($this->scan)('10:15'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->mapel->toBe('Mapel Pinjaman')
+        ->mapel_id->toBe($this->mapelPinjamanId)
+        ->guru->toBe('Guru Mapel');
 });
