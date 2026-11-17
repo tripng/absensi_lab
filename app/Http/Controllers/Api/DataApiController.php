@@ -17,6 +17,7 @@ use App\Models\RfidCard;
 use App\Models\RuangAjaran;
 use App\Models\Siswa;
 use App\Models\StudentEnrollment;
+use App\Services\AttendanceScheduleMatcher;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +29,10 @@ class DataApiController extends Controller
     private const LOG_PER_PAGE = 50;
 
     private const MAX_PER_PAGE = 500;
+
+    public function __construct(
+        private AttendanceScheduleMatcher $scheduleMatcher
+    ) {}
 
     public function lokasi(): JsonResponse
     {
@@ -139,8 +144,27 @@ class DataApiController extends Controller
             ->orderByDesc('id')
             ->paginate($perPage, ['*'], 'page', $page);
 
+        $items = $paginator->items();
+
+        // Sematkan info mata pelajaran & guru secara runtime. Matcher juga
+        // melengkapi tipe/kelas dari v_scan_lookup lewat uid.
+        $matches = $this->scheduleMatcher->matchBatch($items);
+
+        $data = array_map(function (LogAkses $log, int $index) use ($matches) {
+            $match = $matches[$index] ?? null;
+
+            $log->setAttribute('mapel', $match['mapel'] ?? null);
+            $log->setAttribute('guru', $match['guru'] ?? null);
+            $log->setAttribute('jenis_jadwal', $match['jenis_jadwal'] ?? null);
+            $log->setAttribute('jam_pelajaran', $match
+                ? $match['jam_mulai'].' - '.$match['jam_selesai']
+                : null);
+
+            return $log;
+        }, $items, array_keys($items));
+
         return response()->json([
-            'data' => $paginator->items(),
+            'data' => $data,
             'meta' => [
                 'current_page' => $paginator->currentPage(),
                 'per_page' => $paginator->perPage(),

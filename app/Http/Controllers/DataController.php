@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\AttendanceScheduleMatcher;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,11 +15,18 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 class DataController extends Controller
 {
+    public function __construct(
+        private AttendanceScheduleMatcher $scheduleMatcher
+    ) {}
+
     /**
      * Tampilkan seluruh data absensi dari tabel log_akses.
      * Join ke rfid_card dan v_scan_lookup
      * agar kolom nama, nisn/nip, tipe, dan nama_kelas lengkap.
      * Dukung filter rentang tanggal (start_date sampai end_date) dan kelas.
+     *
+     * Info mata pelajaran & guru disematkan secara runtime lewat
+     * AttendanceScheduleMatcher (tanpa kolom/tabel baru).
      */
     public function index(Request $request)
     {
@@ -47,13 +55,17 @@ class DataController extends Controller
         $query = $db->table('log_akses as la')
             ->selectRaw('
                 la.id,
+                la.uid,
+                la.lokasi_id,
                 la.jenis,
                 la.waktu_scan,
                 la.status,
                 v.tipe,
+                v.pengguna_id,
                 v.nama as nama,
                 v.nisn,
                 v.nip,
+                v.kelas_id,
                 v.nama_kelas,
                 v.tingkat
             ')
@@ -91,11 +103,18 @@ class DataController extends Controller
 
         $total = $query->count();
 
-        $rows = $query->limit($perPage)->offset($offset)->get()->map(function ($row) {
+        $rows = $query->limit($perPage)->offset($offset)->get();
+
+        // Cocokkan seluruh baris halaman ini sekaligus (hindari N+1).
+        $matches = $this->scheduleMatcher->matchBatch($rows->all());
+
+        $rows = $rows->map(function ($row, $index) use ($matches) {
             $ts = $row->waktu_scan ? (int) $row->waktu_scan : null;
             $moment = $ts ? Carbon::createFromTimestamp($ts, 'Asia/Jakarta') : null;
 
             $idLabel = $row->tipe === 'siswa' ? ($row->nisn ?? '') : ($row->nip ?? '');
+
+            $match = $matches[$index] ?? null;
 
             return [
                 'id' => (int) $row->id,
@@ -108,6 +127,12 @@ class DataController extends Controller
                 'kelas' => ($row->nama_kelas ?? ($row->tingkat ?? '-')),
                 'jenis' => $row->jenis ?? '-',
                 'status' => $row->status ?? '-',
+                'mapel' => $match['mapel'] ?? null,
+                'guru' => $match['guru'] ?? null,
+                'jenis_jadwal' => $match['jenis_jadwal'] ?? null,
+                'jam_pelajaran' => $match
+                    ? $match['jam_mulai'].' - '.$match['jam_selesai']
+                    : null,
             ];
         })->values();
 
