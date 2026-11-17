@@ -1,0 +1,287 @@
+<?php
+
+use App\Services\AttendanceScheduleMatcher;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+uses(TestCase::class, RefreshDatabase::class);
+
+/**
+ * Unit test Dynamic Schedule Matcher (issue #26, tugas #2).
+ *
+ * Fixture minimal: satu labkom/ruang, dua kelas, dua guru, satu siswa,
+ * satu mapel reguler + satu mapel pinjaman, dan satu jadwal reguler Senin
+ * 08:00–09:00.
+ *
+ * `v_scan_lookup` ikut diuji lewat skenario scan yang hanya membawa uid.
+ */
+beforeEach(function () {
+    $this->matcher = new AttendanceScheduleMatcher;
+
+    $this->lokasiLabId = DB::table('lokasi')->insertGetId([
+        'nama_lokasi' => 'Labkom Matcher',
+        'jenis' => 'lab',
+    ]);
+
+    $this->lokasiLainId = DB::table('lokasi')->insertGetId([
+        'nama_lokasi' => 'Gerbang Matcher',
+        'jenis' => 'gerbang',
+    ]);
+
+    $this->labkomId = DB::table('labkom')->insertGetId([
+        'lokasi_id' => $this->lokasiLabId,
+        'total_komputer' => 32,
+        'jumlah_baris' => 8,
+        'jumlah_kolom' => 4,
+    ]);
+
+    $this->ruangId = DB::table('ruang_ajaran')->insertGetId([
+        'labkom_id' => $this->labkomId,
+        'nama_ruangan' => 'Labkom Matcher',
+        'kapasitas' => 32,
+    ]);
+
+    $this->kelasId = DB::table('kelas')->insertGetId([
+        'nama_kelas' => 'T.1',
+        'tingkat' => 'X',
+        'tahun_ajaran' => '2026/2027',
+    ]);
+
+    $this->kelasLainId = DB::table('kelas')->insertGetId([
+        'nama_kelas' => 'T.2',
+        'tingkat' => 'X',
+        'tahun_ajaran' => '2026/2027',
+    ]);
+
+    $this->guruId = DB::table('pengguna')->insertGetId([
+        'tipe' => 'guru',
+        'nama' => 'Guru Mapel',
+        'status_aktif' => 'aktif',
+    ]);
+    DB::table('guru')->insert(['id' => $this->guruId, 'nip' => 'MATCHER-NIP-1']);
+
+    $this->guruOverrideId = DB::table('pengguna')->insertGetId([
+        'tipe' => 'guru',
+        'nama' => 'Guru PJ Jadwal',
+        'status_aktif' => 'aktif',
+    ]);
+    DB::table('guru')->insert(['id' => $this->guruOverrideId, 'nip' => 'MATCHER-NIP-2']);
+
+    $this->siswaPenggunaId = DB::table('pengguna')->insertGetId([
+        'tipe' => 'siswa',
+        'nama' => 'Siswa Matcher',
+        'status_aktif' => 'aktif',
+    ]);
+    DB::table('siswa')->insert([
+        'pengguna_id' => $this->siswaPenggunaId,
+        'nisn' => 'MATCHER-NISN',
+        'tahun_masuk' => 2026,
+        'kelas_id' => $this->kelasId,
+    ]);
+    DB::table('rfid_card')->insert([
+        'uid' => 'MATCHER-UID',
+        'nisn' => 'MATCHER-NISN',
+        'status' => 'aktif',
+    ]);
+
+    $this->mapelAjaranId = DB::table('mapel')->insertGetId([
+        'kode_mapel' => 'MTR',
+        'nama_mapel' => 'Mapel Reguler',
+        'kelompok' => 'wajib',
+        'guru_id' => $this->guruId,
+    ]);
+
+    $this->mapelPinjamanId = DB::table('mapel')->insertGetId([
+        'kode_mapel' => 'MTP',
+        'nama_mapel' => 'Mapel Pinjaman',
+        'kelompok' => 'praktik',
+        'guru_id' => $this->guruId,
+    ]);
+
+    DB::table('jadwal_ajaran')->insert([
+        'hari' => 'senin',
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '09:00:00',
+        'mapel_id' => $this->mapelAjaranId,
+        'ruang_ajaran_id' => $this->ruangId,
+        'kelas_id' => $this->kelasId,
+        'guru_id' => $this->guruOverrideId,
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    // 2026-11-16 adalah hari Senin.
+    $this->at = fn (string $time) => (string) CarbonImmutable::parse(
+        '2026-11-16 '.$time,
+        AttendanceScheduleMatcher::TIMEZONE
+    )->timestamp;
+
+    $this->scan = fn (string $time, array $override = []) => array_merge([
+        'uid' => 'MATCHER-UID',
+        'lokasi_id' => $this->lokasiLabId,
+        'tipe' => 'siswa',
+        'kelas_id' => $this->kelasId,
+        'waktu_scan' => ($this->at)($time),
+    ], $override);
+});
+
+it('matches a scan exactly inside the lesson time', function () {
+    $result = $this->matcher->matchOne(($this->scan)('08:30'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('ajaran')
+        ->mapel->toBe('Mapel Reguler')
+        ->guru->toBe('Guru PJ Jadwal')
+        ->jam_mulai->toBe('08:00')
+        ->jam_selesai->toBe('09:00')
+        ->dalam_buffer->toBeTrue();
+});
+
+it('matches a scan inside the 30-minute buffer before the lesson', function () {
+    // Batas bawah buffer: 08:00 - 30 menit = 07:30.
+    $result = $this->matcher->matchOne(($this->scan)('07:30'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->mapel->toBe('Mapel Reguler')
+        ->dalam_buffer->toBeFalse();
+});
+
+it('matches a scan inside the 30-minute buffer after the lesson', function () {
+    // Batas atas buffer: 09:00 + 30 menit = 09:30.
+    $result = $this->matcher->matchOne(($this->scan)('09:30'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->mapel->toBe('Mapel Reguler')
+        ->dalam_buffer->toBeFalse();
+});
+
+it('returns null for a scan outside the time buffer', function (string $time) {
+    expect($this->matcher->matchOne(($this->scan)($time)))->toBeNull();
+})->with([
+    'satu menit sebelum buffer' => ['07:29'],
+    'satu menit setelah buffer' => ['09:31'],
+    'jauh sebelum pelajaran' => ['06:00'],
+    'jauh setelah pelajaran' => ['11:00'],
+]);
+
+it('prefers jadwal_pinjaman over jadwal_ajaran on the same slot', function () {
+    $this->matcher = new AttendanceScheduleMatcher;
+
+    DB::table('jadwal_pinjaman')->insert([
+        'mapel_id' => $this->mapelPinjamanId,
+        'peminjam_user_id' => DB::table('users')->insertGetId([
+            'name' => 'Peminjam Matcher',
+            'email' => 'peminjam.matcher@example.test',
+            'password' => 'x',
+        ]),
+        'ruang_ajaran_id' => $this->ruangId,
+        'kelas_id' => $this->kelasId,
+        'tanggal' => '2026-11-16',
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '09:00:00',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $result = $this->matcher->matchOne(($this->scan)('08:10'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('pinjaman')
+        ->mapel->toBe('Mapel Pinjaman')
+        ->guru->toBe('Guru Mapel');
+});
+
+it('does not apply a pinjaman to a scan on a different date', function () {
+    DB::table('jadwal_pinjaman')->insert([
+        'mapel_id' => $this->mapelPinjamanId,
+        'peminjam_user_id' => DB::table('users')->insertGetId([
+            'name' => 'Peminjam Lain Tanggal',
+            'email' => 'peminjam.tanggal@example.test',
+            'password' => 'x',
+        ]),
+        'ruang_ajaran_id' => $this->ruangId,
+        'kelas_id' => $this->kelasId,
+        'tanggal' => '2026-11-17',
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '09:00:00',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    // Scan Senin 16 Nov tidak boleh memakai pinjaman tanggal 17 Nov.
+    expect($this->matcher->matchOne(($this->scan)('08:10')))
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('ajaran')
+        ->mapel->toBe('Mapel Reguler');
+
+    // Scan Selasa 17 Nov memakai pinjaman tanggal tersebut.
+    $selasa = (string) CarbonImmutable::parse(
+        '2026-11-17 08:10:00',
+        AttendanceScheduleMatcher::TIMEZONE
+    )->timestamp;
+
+    expect($this->matcher->matchOne(($this->scan)('08:10', [
+        'waktu_scan' => $selasa,
+    ])))
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('pinjaman')
+        ->mapel->toBe('Mapel Pinjaman');
+});
+
+it('returns null for a non-student scan', function () {
+    $scan = ($this->scan)('08:10', [
+        'tipe' => 'guru',
+        'kelas_id' => null,
+    ]);
+
+    expect($this->matcher->matchOne($scan))->toBeNull();
+});
+
+it('ignores a student from another class', function () {
+    $result = $this->matcher->matchOne(($this->scan)('08:10', [
+        'kelas_id' => $this->kelasLainId,
+    ]));
+
+    expect($result)->toBeNull();
+});
+
+it('requires the reader location to belong to the schedule labkom', function () {
+    $result = $this->matcher->matchOne(($this->scan)('08:10', [
+        'lokasi_id' => $this->lokasiLainId,
+    ]));
+
+    expect($result)->toBeNull();
+});
+
+it('resolves tipe and kelas_id from v_scan_lookup when scan only has uid', function () {
+    $result = $this->matcher->matchOne([
+        'uid' => 'MATCHER-UID',
+        'lokasi_id' => $this->lokasiLabId,
+        'waktu_scan' => ($this->at)('08:10'),
+    ]);
+
+    expect($result)
+        ->not->toBeNull()
+        ->mapel->toBe('Mapel Reguler')
+        ->kelas_id->toBe($this->kelasId);
+});
+
+it('matches a batch while preserving keys and null results', function () {
+    $results = $this->matcher->matchBatch([
+        'cocok' => ($this->scan)('08:10'),
+        'luar' => ($this->scan)('12:00'),
+        'guru' => ($this->scan)('08:10', ['tipe' => 'guru', 'kelas_id' => null]),
+    ]);
+
+    expect(array_keys($results))->toEqualCanonicalizing(['cocok', 'luar', 'guru'])
+        ->and($results['cocok'])->not->toBeNull()
+        ->and($results['cocok']['mapel'])->toBe('Mapel Reguler')
+        ->and($results['luar'])->toBeNull()
+        ->and($results['guru'])->toBeNull();
+});
