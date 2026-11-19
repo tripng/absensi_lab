@@ -48,6 +48,40 @@ function padDate(year, monthIndex, day) {
   return `${year}-${mm}-${dd}`;
 }
 
+// Nama hari Indonesia; index = Date.getDay() (0 = Minggu).
+const dayNames = ['minggu', 'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu'];
+
+/**
+ * Bangun lookup jadwal dari prop `schedules` backend (issue #30):
+ *  - recurring: Map hari ('senin'..'minggu') -> [jadwal berulang]
+ *  - pinjaman: Map tanggal 'YYYY-MM-DD' -> [jadwal pinjaman]
+ */
+function buildScheduleLookups(schedules = {}) {
+  const recurring = new Map();
+  const pinjaman = new Map();
+
+  for (const item of schedules?.recurring ?? []) {
+    const key = String(item?.hari ?? '').toLowerCase();
+    if (!key) continue;
+    if (!recurring.has(key)) recurring.set(key, []);
+    recurring.get(key).push(item);
+  }
+
+  for (const item of schedules?.pinjaman ?? []) {
+    const key = item?.tanggal;
+    if (!key) continue;
+    if (!pinjaman.has(key)) pinjaman.set(key, []);
+    pinjaman.get(key).push(item);
+  }
+
+  return { recurring, pinjaman };
+}
+
+/** Urutkan jadwal dalam satu hari berdasarkan jam_mulai. */
+function byStartTime(a, b) {
+  return String(a?.jam_mulai ?? '').localeCompare(String(b?.jam_mulai ?? ''));
+}
+
 /**
  * Hasilkan array 35 sel kalendar (5 minggu x 7 hari) untuk sebuah
  * bulan/tahun. Logika:
@@ -58,17 +92,22 @@ function padDate(year, monthIndex, day) {
  *      * 'masuk'  — ada setidaknya satu scan masuk pada tanggal itu
  *      * 'keluar' — tidak ada scan masuk tapi ada scan keluar
  *      * 'present' — hari aktif tanpa data log (hari kerja normal)
+ *  - jadwal: hari aktif memuat jadwal berulang yang `hari`-nya cocok dan
+ *    jadwal pinjaman yang `tanggal`-nya sama; hasilnya di `schedules` dan
+ *    jumlahnya di `scheduleCount`.
  *
  * @param {number} year
  * @param {number} monthIndex 0-based
  * @param {number|null} selectedDay tanggal yang dipilih (default hari ini jika di bulan ini)
  * @param {Array<{date:string,masuk:number,keluar:number}>} logAkses data dari backend
+ * @param {{recurring?: Array<object>, pinjaman?: Array<object>}} schedules prop jadwal dari backend
  */
-export function generateCalendarDays(year, monthIndex, selectedDay = null, logAkses = []) {
+export function generateCalendarDays(year, monthIndex, selectedDay = null, logAkses = [], schedules = {}) {
   const first = new Date(year, monthIndex, 1);
   const firstDay = first.getDay();
   const total = daysInMonth(year, monthIndex);
   const logLookup = buildLogLookup(logAkses);
+  const scheduleLookup = buildScheduleLookups(schedules);
 
   const days = [];
 
@@ -87,6 +126,13 @@ export function generateCalendarDays(year, monthIndex, selectedDay = null, logAk
   for (let d = 1; d <= total; d++) {
     const key = padDate(year, monthIndex, d);
     const log = logLookup.get(key);
+    const hari = dayNames[new Date(year, monthIndex, d).getDay()];
+
+    // Gabungkan jadwal berulang (cocok `hari`) + pinjaman (cocok `tanggal`).
+    const daySchedules = [
+      ...(scheduleLookup.recurring.get(hari) ?? []),
+      ...(scheduleLookup.pinjaman.get(key) ?? []),
+    ].sort(byStartTime);
 
     let status = 'present';
     let counts = undefined;
@@ -101,7 +147,13 @@ export function generateCalendarDays(year, monthIndex, selectedDay = null, logAk
       }
     }
 
-    days.push({ day: d, status, counts });
+    days.push({
+      day: d,
+      status,
+      counts,
+      schedules: daySchedules,
+      scheduleCount: daySchedules.length,
+    });
   }
 
   // spillover akhir (melengkapi hingga 35 sel)
