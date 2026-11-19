@@ -1,6 +1,24 @@
 import { useForm } from '@inertiajs/react';
 import Mso from '@/Pages/Absensi/Mso';
 
+/** Sentinel internal NIP kosong dari backend (issue #29). */
+const NIP_SENTINEL_PATTERN = /^_NO_NIP_\d+$/;
+
+/**
+ * Nilai awal input: sentinel internal NIP tidak boleh bocor ke form edit,
+ * sehingga guru tanpa NIP tampil dengan input kosong.
+ */
+function initialValue(field, editing) {
+  if (!editing) return '';
+
+  const value = editing[field.name] ?? '';
+  if (field.name === 'nip' && typeof value === 'string' && NIP_SENTINEL_PATTERN.test(value)) {
+    return '';
+  }
+
+  return value;
+}
+
 /**
  * Form dinamis: render row dari formConfig[entity].
  * Pakai useForm (controlled) → prefill edit otomatis + error server real-time.
@@ -8,7 +26,7 @@ import Mso from '@/Pages/Absensi/Mso';
 export default function MasterDataForm({ activeTab, fields, editing, onSuccess }) {
   const initial = {};
   fields.forEach((f) => {
-    initial[f.name] = editing ? (editing[f.name] ?? '') : '';
+    initial[f.name] = initialValue(f, editing);
   });
   const form = useForm(initial);
 
