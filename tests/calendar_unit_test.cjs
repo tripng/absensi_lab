@@ -1,95 +1,100 @@
-// Direct unit test of generateCalendarDays logic — no browser needed
-const monthLabels = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
-const dayHeaders = ['Sen','Sel','Rab','Kam','Jum','Sab','Min'];
+// Direct unit test of generateCalendarDays logic — no browser needed.
+// Modul aplikasi memakai ESM sedangkan file uji ini CJS → impor dinamis.
+(async () => {
+  const { generateCalendarDays, monthLabels, dayHeaders } = await import(
+    '../resources/js/Pages/Absensi/calendarUtils.js'
+  );
 
-function daysInMonth(y, m) {
-  return new Date(y, m + 1, 0).getDate();
-}
+  let failed = 0;
 
-function generateCalendarDays(year, monthIndex, selectedDay = null) {
-  const first = new Date(year, monthIndex, 1);
-  const firstDay = first.getDay();
-  const total = daysInMonth(year, monthIndex);
-  const isDemoMonth = year === 2024 && monthIndex === 9;
-
-  const demoCounts = {};
-  [1,2,3,4,7,8,9,10,11,14,15,16,17,18,21,22,23,24,25,28,29,30,31].forEach(d => demoCounts[d] = { hadir: 130 });
-
-  const days = [];
-  const prevMonth = monthIndex === 0 ? 11 : monthIndex - 1;
-  const prevYear = monthIndex === 0 ? year - 1 : year;
-  const prevTotal = daysInMonth(prevYear, prevMonth);
-  const leadingBlanks = firstDay === 0 ? 6 : firstDay - 1;
-
-  for (let i = leadingBlanks; i > 0; i--) {
-    const d = prevTotal - i + 1;
-    days.push({ day: d, month: monthLabels[prevMonth].slice(0,3), status: 'spillover' });
+  function check(condition, label, detail = '') {
+    if (condition) {
+      console.log(`PASS: ${label}`);
+    } else {
+      failed++;
+      console.log(`FAIL: ${label}${detail ? ` — ${detail}` : ''}`);
+    }
   }
 
-  for (let d = 1; d <= total; d++) {
-    const counts = isDemoMonth ? (demoCounts[d] ? { hadir: 140 } : undefined) : undefined;
-    let status = 'present';
-    days.push({ day: d, status, counts });
+  // ------------------------------------------------------------------
+  // Ekspor & grid dasar
+  // ------------------------------------------------------------------
+  check(monthLabels.length === 12, 'monthLabels berisi 12 bulan');
+  check(dayHeaders.join(',') === 'Sen,Sel,Rab,Kam,Jum,Sab,Min', 'dayHeaders dimulai Senin');
+
+  console.log('\n=== OKTOBER 2026 ===');
+  const okt = generateCalendarDays(2026, 9, null);
+  check(okt.length === 35, 'total sel 35', `actual=${okt.length}`);
+  check(okt.filter((d) => d.status === 'spillover').length === 4, 'spillover Oktober = 4 sel (3 awal + 1 akhir)');
+  check(okt.filter((d) => d.status === 'weekend').length === 0, 'tidak ada weekend (semua hari kerja)');
+  const day3 = okt.find((d) => d.day === 3 && !d.month);
+  const day10 = okt.find((d) => d.day === 10 && !d.month);
+  check(day3?.status === 'present', '3 Okt (Minggu) tetap hari kerja');
+  check(day10?.status === 'present', '10 Okt (Minggu) tetap hari kerja');
+
+  console.log('\n=== OKTOBER 2024 ===');
+  const oct24 = generateCalendarDays(2024, 9, 24);
+  const selected24 = oct24.filter((d) => d.status === 'selected');
+  check(selected24.length === 1, 'tepat 1 sel selected');
+  check(selected24[0]?.day === 24, 'selected day = 24', `actual=${selected24[0]?.day}`);
+
+  // ------------------------------------------------------------------
+  // Pemetaan jadwal ke sel kalender (issue #30)
+  // ------------------------------------------------------------------
+  console.log('\n=== NOVEMBER 2026 — PEMETAAN JADWAL ===');
+  const schedules = {
+    recurring: [
+      { id: 101, type: 'recurring', hari: 'senin', jam_mulai: '07:00', jam_selesai: '08:30' },
+      { id: 102, type: 'recurring', hari: 'senin', jam_mulai: '10:00', jam_selesai: '11:30' },
+    ],
+    pinjaman: [
+      { id: 201, type: 'one-time', hari: null, tanggal: '2026-11-02', jam_mulai: '06:00', jam_selesai: '07:00' },
+      { id: 202, type: 'one-time', hari: null, tanggal: '2026-11-20', jam_mulai: '09:00', jam_selesai: '10:00' },
+    ],
+  };
+
+  const nov = generateCalendarDays(2026, 10, null, [], schedules);
+  const active = nov.filter((d) => d.status !== 'spillover');
+  check(nov.length === 36, 'November 2026 menghasilkan 36 sel (6 leading + 30)', `actual=${nov.length}`);
+  check(nov.filter((d) => d.status === 'spillover').length === 6, 'spillover November = 6 sel awal');
+  check(active.length === 30, 'November punya 30 hari aktif', `actual=${active.length}`);
+  check(active.every((d) => Array.isArray(d.schedules)), 'semua hari aktif punya array schedules');
+  check(
+    active.every((d) => d.scheduleCount === d.schedules.length),
+    'scheduleCount sinkron dengan isi schedules'
+  );
+
+  const mondays = active.filter((d) => new Date(2026, 10, d.day).getDay() === 1);
+  check(mondays.length === 5, 'November 2026 punya 5 hari Senin', `actual=${mondays.length}`);
+  check(
+    mondays.every((d) => d.schedules.filter((s) => s.type === 'recurring').length === 2),
+    'semua Senin memuat 2 jadwal berulang'
+  );
+
+  const nov2 = active.find((d) => d.day === 2);
+  check(nov2?.scheduleCount === 3, '2 Nov memuat 2 berulang + 1 pinjaman', `actual=${nov2?.scheduleCount}`);
+  check(
+    nov2?.schedules.map((s) => s.id).join(',') === '201,101,102',
+    'jadwal dalam satu hari terurut jam_mulai',
+    `actual=${nov2?.schedules.map((s) => s.id).join(',')}`
+  );
+
+  const nov20 = active.find((d) => d.day === 20);
+  check(nov20?.scheduleCount === 1 && nov20.schedules[0].id === 202, '20 Nov hanya memuat jadwal pinjaman');
+
+  const nov21 = active.find((d) => d.day === 21);
+  check(nov21?.scheduleCount === 0 && nov21.schedules.length === 0, '21 Nov tanpa jadwal');
+
+  const spillover = nov.find((d) => d.status === 'spillover');
+  check(spillover.schedules === undefined, 'spillover tidak diberi jadwal');
+
+  if (failed > 0) {
+    console.log(`\n${failed} CHECK(S) FAILED`);
+    process.exit(1);
   }
 
-  let trailing = 35 - days.length;
-  const nextMonth = monthIndex === 11 ? 0 : monthIndex + 1;
-  const nextYear = monthIndex === 11 ? year + 1 : year;
-  for (let d = 1; d <= trailing; d++) {
-    days.push({ day: d, month: monthLabels[nextMonth].slice(0,3), status: 'spillover' });
-  }
-
-  const today = new Date();
-  let sel = selectedDay;
-  if (sel == null) {
-    if (today.getMonth() === monthIndex && today.getFullYear() === year) sel = today.getDate();
-    else sel = null;
-  }
-  if (sel != null) {
-    const idx = days.findIndex(x => x.status !== 'weekend' && x.status !== 'spillover' && x.day === sel);
-    if (idx >= 0) days[idx].status = 'selected';
-  }
-
-  return days;
-}
-
-// TEST: Oktober 2026
-console.log('=== OKTOBER 2026 (today, index 9) ===');
-const okt = generateCalendarDays(2026, 9, null);
-console.log('Total cells:', okt.length, '(expected 35)');
-const spilloverCount = okt.filter(d => d.status === 'spillover').length;
-console.log('Spillover cells:', spilloverCount, '(expected 6: leading=3, trailing=3)');
-const weekendCount = okt.filter(d => d.status === 'weekend').length;
-console.log('Weekend cells:', weekendCount, '(expected 0 — all hari kerja)');
-const presentCount = okt.filter(d => d.status === 'present').length;
-console.log('Present (working day) cells:', presentCount);
-
-// Verify: Sab & Min should NOT be weekend
-const firstOfOkt = new Date(2026, 9, 1); // 1 Okt 2026 = Kamis
-console.log('\n1 Oktober 2026 = day', firstOfOkt.getDay(), '(0=Sun)');
-// 3 Okt = Minggu, 4 Okt = Senin
-const oct3 = new Date(2026, 9, 3); // Minggu
-const oct4 = new Date(2026, 9, 4); // Senin
-const oct10 = new Date(2026, 9, 10); // Minggu
-console.log('3 Okt = day', oct3.getDay(), '(0=Sun, should be working not weekend)');
-console.log('4 Okt = day', oct4.getDay());
-
-// Find day 3 and 10 in the array
-const day3 = okt.find(d => d.day === 3 && !d.month);
-const day10 = okt.find(d => d.day === 10 && !d.month);
-console.log('Day 3 status:', day3 ? day3.status : 'not found', '(should be present, not weekend)');
-console.log('Day 10 status:', day10 ? day10.status : 'not found', '(should be present, not weekend)');
-
-console.log('\n=== SEPTEMBER 2026 (prev from Okt) ===');
-const sep = generateCalendarDays(2026, 8, null);
-console.log('Total cells:', sep.length, '(expected 35)');
-const sepWeekend = sep.filter(d => d.status === 'weekend').length;
-console.log('Weekend cells:', sepWeekend, '(expected 0)');
-
-console.log('\n=== OKTOBER 2024 (demo month) ===');
-const oct24 = generateCalendarDays(2024, 9, 24);
-const selected24 = oct24.filter(d => d.status === 'selected');
-console.log('Selected cells:', selected24.length, '(expected 1)');
-console.log('Selected day:', selected24.length > 0 ? selected24[0].day : 'none', '(expected 24)');
-
-console.log('\n=== ALL TESTS PASSED ===');
+  console.log('\n=== ALL TESTS PASSED ===');
+})().catch((error) => {
+  console.error('EXCEPTION:', error.message);
+  process.exit(1);
+});
