@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\JadwalAjaran;
+use App\Models\JadwalPinjaman;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -208,6 +210,76 @@ class AbsensiController extends Controller
             'tamu' => $this->lastScansByType('guru', 5),
         ];
 
+        // 8. Jadwal lab — jadwal berulang mingguan (jadwal_ajaran) dan
+        //    peminjaman insidental (jadwal_pinjaman). Relasi di-eager-load
+        //    agar kalender tidak melakukan query per baris, lalu dinormalisasi
+        //    ke bentuk ringkas yang dipakai frontend (issue #30).
+        $recurring = JadwalAjaran::query()
+            ->with([
+                'kelas:id,nama_kelas',
+                'mapel:id,nama_mapel,kode_mapel',
+                'guru.pengguna',
+                'ruangAjaran.labkom.lokasi',
+            ])
+            ->orderBy('hari')
+            ->orderBy('jam_mulai')
+            ->get()
+            ->map(fn (JadwalAjaran $j) => [
+                'id' => $j->id,
+                'type' => 'recurring',
+                'tipe_label' => 'Berulang',
+                'hari' => strtolower((string) $j->hari),
+                'tanggal' => null,
+                'jam_mulai' => $j->jam_mulai?->format('H:i'),
+                'jam_selesai' => $j->jam_selesai?->format('H:i'),
+                'kelas_id' => $j->kelas_id,
+                'kelas' => $j->kelas?->nama_kelas,
+                'mapel_id' => $j->mapel_id,
+                'mapel' => $j->mapel?->nama_mapel,
+                'kode_mapel' => $j->mapel?->kode_mapel,
+                'pj' => $j->guru?->pengguna?->nama,
+                'ruang_ajaran_id' => $j->ruang_ajaran_id,
+                'ruangan' => $j->ruangAjaran?->nama_ruangan
+                    ?? $j->ruangAjaran?->labkom?->lokasi?->nama_lokasi,
+                'jumlah_siswa' => $j->jumlah_siswa,
+                'keterangan' => $j->keterangan,
+            ])
+            ->values()
+            ->all();
+
+        $pinjaman = JadwalPinjaman::query()
+            ->with([
+                'kelas:id,nama_kelas',
+                'mapel:id,nama_mapel,kode_mapel',
+                'peminjam',
+                'ruangAjaran.labkom.lokasi',
+            ])
+            ->orderBy('tanggal')
+            ->orderBy('jam_mulai')
+            ->get()
+            ->map(fn (JadwalPinjaman $p) => [
+                'id' => $p->id,
+                'type' => 'one-time',
+                'tipe_label' => 'Pinjaman',
+                'hari' => null,
+                'tanggal' => $p->tanggal?->format('Y-m-d'),
+                'jam_mulai' => $p->jam_mulai?->format('H:i'),
+                'jam_selesai' => $p->jam_selesai?->format('H:i'),
+                'kelas_id' => $p->kelas_id,
+                'kelas' => $p->kelas?->nama_kelas,
+                'mapel_id' => $p->mapel_id,
+                'mapel' => $p->mapel?->nama_mapel,
+                'kode_mapel' => $p->mapel?->kode_mapel,
+                'pj' => $p->peminjam?->name,
+                'ruang_ajaran_id' => $p->ruang_ajaran_id,
+                'ruangan' => $p->ruangAjaran?->nama_ruangan
+                    ?? $p->ruangAjaran?->labkom?->lokasi?->nama_lokasi,
+                'jumlah_siswa' => $p->jumlah_siswa,
+                'keterangan' => $p->keterangan,
+            ])
+            ->values()
+            ->all();
+
         return Inertia::render('Absensi/Index', [
             'stats' => [
                 'total_absensi' => $totalAbsensi,
@@ -218,6 +290,10 @@ class AbsensiController extends Controller
             ],
             'logAkses' => $logAkses,
             'lastScans' => $lastScans,
+            'schedules' => [
+                'recurring' => $recurring,
+                'pinjaman' => $pinjaman,
+            ],
         ]);
     }
 }
