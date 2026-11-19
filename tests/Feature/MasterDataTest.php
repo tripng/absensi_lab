@@ -138,7 +138,8 @@ it('stores a guru with an empty NIP', function () {
 
     $penggunaId = DB::table('pengguna')->where('nama', 'Guru Tanpa NIP')->value('id');
     $this->assertNotNull($penggunaId);
-    $this->assertDatabaseHas('guru', ['id' => $penggunaId, 'nip' => '']);
+    // Issue #29: NIP kosong disimpan sebagai sentinel unik internal.
+    $this->assertDatabaseHas('guru', ['id' => $penggunaId, 'nip' => "_NO_NIP_{$penggunaId}"]);
 });
 
 it('filters guru list by nama or nip via search query', function () {
