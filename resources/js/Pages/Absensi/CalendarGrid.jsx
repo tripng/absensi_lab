@@ -70,6 +70,17 @@ function CalendarCell({ day, onClick }) {
             <strong>{val}</strong>
           </span>
         ))}
+        {day.scheduleCount > 0 && (
+          <span
+            title={`${day.scheduleCount} jadwal lab`}
+            className="px-1 py-0.5 rounded text-[10px] leading-none font-semibold flex items-center justify-between bg-primary-fixed text-on-primary-fixed-variant"
+          >
+            <span className="flex items-center gap-0.5">
+              <Mso name="event" size={10} /> J
+            </span>
+            <strong>{day.scheduleCount}</strong>
+          </span>
+        )}
         {day.status === 'selected' && day.counts && (
           <div className="grid grid-cols-2 gap-0.5 text-[9px] text-center font-bold">
             <span className={`rounded py-0.5 ${statusColors.masuk}`}>
@@ -85,7 +96,7 @@ function CalendarCell({ day, onClick }) {
   );
 }
 
-export default function CalendarGrid({ logAkses = [] }) {
+export default function CalendarGrid({ logAkses = [], schedules = null }) {
   // State bulan & tahun yang sedang ditampilkan, plus tanggal yang dipilih.
   const today = useMemo(() => new Date(), []);
   const [year, setYear] = useState(today.getFullYear());
@@ -94,11 +105,18 @@ export default function CalendarGrid({ logAkses = [] }) {
   // Nilai input date (format YYYY-MM-DD) — kosong berarti tidak ada pilihan kustom.
   const [customDate, setCustomDate] = useState('');
 
-  // Regenerasi hari kalendar ketika bulan/tahun/selectedDay/logAkses berubah.
+  // Regenerasi hari kalendar ketika bulan/tahun/selectedDay/logAkses/schedules berubah.
   const days = useMemo(
-    () => generateCalendarDays(year, monthIndex, selectedDay, logAkses),
-    [year, monthIndex, selectedDay, logAkses]
+    () => generateCalendarDays(year, monthIndex, selectedDay, logAkses, schedules),
+    [year, monthIndex, selectedDay, logAkses, schedules]
   );
+
+  // Jadwal pada tanggal yang sedang dipilih — ditampilkan di panel rincian.
+  const selectedScheduleDay = useMemo(
+    () => days.find((d) => d.status === 'selected') ?? null,
+    [days]
+  );
+  const selectedSchedules = selectedScheduleDay?.schedules ?? [];
 
   const displayed = `${monthLabels[monthIndex]} ${year}`;
 
@@ -236,6 +254,74 @@ export default function CalendarGrid({ logAkses = [] }) {
           <CalendarCell key={`cell-${i}-${d.day}-${d.month || monthLabels[monthIndex]}`} day={d} onClick={handleSelectDay} />
         ))}
       </div>
+
+      {/* Jadwal Lab pada tanggal terpilih */}
+      <section className="pt-space-md border-t border-outline-variant flex flex-col gap-space-sm">
+        <div className="flex items-center justify-between gap-space-sm">
+          <div className="flex items-center gap-space-xs">
+            <Mso name="event" className="text-primary" size={18} />
+            <h3 className="font-label-lg text-label-lg font-bold text-on-surface">
+              Jadwal Lab Tanggal Terpilih
+            </h3>
+          </div>
+          <span className="font-label-sm text-label-sm text-on-surface-variant">
+            {selectedDay != null ? `${selectedDay} ${monthLabels[monthIndex]} ${year}` : '—'}
+          </span>
+        </div>
+
+        {selectedSchedules.length === 0 ? (
+          <p className="font-body-sm text-body-sm text-on-surface-variant">
+            Belum ada jadwal lab pada tanggal ini.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-space-sm">
+            {selectedSchedules.map((s) => (
+              <article
+                key={`${s.type}-${s.id}`}
+                className="rounded-xl bg-surface-container-low border border-outline-variant p-space-sm flex flex-col gap-space-xs"
+              >
+                <div className="flex items-center justify-between gap-space-xs">
+                  <span className="font-label-md text-label-md font-bold text-on-surface">
+                    {s.jam_mulai || '--:--'}–{s.jam_selesai || '--:--'}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                      s.type === 'recurring'
+                        ? 'bg-primary-fixed text-on-primary-fixed-variant'
+                        : 'bg-secondary-fixed text-on-secondary-fixed-variant'
+                    }`}
+                  >
+                    {s.tipe_label || (s.type === 'recurring' ? 'Berulang' : 'Pinjaman')}
+                  </span>
+                </div>
+
+                <p className="font-body-md text-body-md text-on-surface font-semibold">
+                  {s.kelas || '-'}
+                  {s.mapel ? ` — ${s.mapel}` : ''}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-x-space-md gap-y-1 font-body-sm text-body-sm text-on-surface-variant">
+                  <span className="flex items-center gap-1">
+                    <Mso name="person" size={14} /> {s.pj || '-'}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <Mso name="meeting_room" size={14} /> {s.ruangan || '-'}
+                  </span>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+
+        <div className="flex justify-end">
+          <a
+            href="/management-schedule"
+            className="inline-flex items-center gap-1 px-space-md py-space-xs rounded-lg bg-primary text-on-primary font-label-md text-label-md hover:bg-primary/90 transition-colors"
+          >
+            Kelola / Tambah Jadwal <Mso name="arrow_forward" size={16} />
+          </a>
+        </div>
+      </section>
 
       {/* Color Legend Footer */}
       <div className="pt-space-md bg-surface-container-low/50 -mx-space-lg -mb-space-lg p-space-md rounded-b-xl flex flex-wrap items-center justify-between gap-space-sm">
