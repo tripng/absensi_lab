@@ -325,7 +325,7 @@ it('exposes the pinjaman label in the web table props when a one-time schedule h
             ->component('Data/Index')
             ->has('absensi.data', 1)
             ->where('absensi.data.0.mapel', 'Peminjaman Lab')
-            ->where('absensi.data.0.guru', null)
+            ->where('absensi.data.0.guru', 'Admin Absensi')
             ->where('absensi.data.0.jenis_jadwal', 'pinjaman')
             ->where('absensi.data.0.jam_pelajaran', '13:00 - 14:00')
         );

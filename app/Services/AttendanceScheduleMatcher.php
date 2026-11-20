@@ -42,6 +42,13 @@ use Illuminate\Support\Facades\DB;
  * jadwal → mapel pertama milik guru PJ → teks `keterangan` jadwal → label
  * sumber jadwal ("Jadwal Lab Reguler"/"Peminjaman Lab"). Dengan begitu baris
  * yang cocok selalu punya teks informatif meskipun `mapel_id` NULL.
+ *
+ * Sejak issue #32, `jadwal_pinjaman` berhak mutlak atas ruangan/kelas yang
+ * dipinjam pada tanggal tertentu. Jadwal `jadwal_ajaran` yang tumpang tindih
+ * waktu dengan pinjaman di ruangan atau kelas yang sama disupresi secara
+ * dinamis (tanpa menghapus baris database), dan pinjaman umum (`kelas_id`
+ * NULL) dapat mencocokkan siswa mana pun yang scan di ruangan tersebut.
+ * Penanggung jawab pinjaman tanpa guru mapel memakai nama akun peminjam.
  */
 class AttendanceScheduleMatcher
 {
@@ -146,11 +153,11 @@ class AttendanceScheduleMatcher
             return $results;
         }
 
-        [$pinjamanBySlot, $ajaranBySlot] = $this->loadSchedules($eligibleScans);
+        [$pinjamanByDate, $ajaranBySlot] = $this->loadSchedules($eligibleScans);
         $labLocations = $this->loadLabLocations();
 
         foreach ($eligibleScans as $key => $scan) {
-            $results[$key] = $this->matchScan($scan, $pinjamanBySlot, $ajaranBySlot, $labLocations);
+            $results[$key] = $this->matchScan($scan, $pinjamanByDate, $ajaranBySlot, $labLocations);
         }
 
         return $results;
@@ -277,6 +284,9 @@ class AttendanceScheduleMatcher
     /**
      * Muat seluruh jadwal relevan untuk rentang tanggal & hari pada batch.
      *
+     * `jadwal_pinjaman` dikelompokkan per tanggal saja agar pinjaman umum
+     * (`kelas_id` NULL) tetap dapat menjadi kandidat untuk kelas mana pun.
+     *
      * @param  array<int|string, array<string, mixed>>  $scans
      * @return array{0: Collection<string, Collection<int, JadwalPinjaman>>, 1: Collection<string, Collection<int, JadwalAjaran>>}
      */
@@ -286,7 +296,7 @@ class AttendanceScheduleMatcher
         $days = array_values(array_unique(array_column($scans, 'day')));
 
         $pinjaman = JadwalPinjaman::query()
-            ->with(['mapel.guru.pengguna', 'ruangAjaran.labkom'])
+            ->with(['mapel.guru.pengguna', 'peminjam', 'ruangAjaran.labkom'])
             ->whereBetween('tanggal', [min($dates), max($dates)])
             ->get()
             ->groupBy(fn (JadwalPinjaman $jadwal) => $this->pinjamanSlot($jadwal));
@@ -301,11 +311,11 @@ class AttendanceScheduleMatcher
     }
 
     /**
-     * Kunci grup jadwal pinjaman: `tanggal|kelas_id`.
+     * Kunci grup jadwal pinjaman: tanggal scan (`Y-m-d`).
      */
     private function pinjamanSlot(JadwalPinjaman $jadwal): string
     {
-        return $jadwal->getRawOriginal('tanggal').'|'.(int) $jadwal->kelas_id;
+        return (string) $jadwal->getRawOriginal('tanggal');
     }
 
     /**
@@ -336,26 +346,41 @@ class AttendanceScheduleMatcher
     /**
      * Cari jadwal terbaik: pinjaman lebih dulu, lalu reguler.
      *
+     * Pinjaman dievaluasi tanpa melihat `kelas_id` selama pinjaman berlaku
+     * untuk kelas siswa (atau pinjaman umum). Jadwal reguler yang bertabrakan
+     * dengan pinjaman pada tanggal scan disupresi sebelum pencocokan, sehingga
+     * siswa dari kelas pemilik jadwal reguler tidak memperoleh jadwal palsu
+     * saat ruangannya sedang dipinjam kelas lain.
+     *
      * @param  array<string, mixed>  $scan
-     * @param  Collection<string, Collection<int, JadwalPinjaman>>  $pinjamanBySlot
+     * @param  Collection<string, Collection<int, JadwalPinjaman>>  $pinjamanByDate
      * @param  Collection<string, Collection<int, JadwalAjaran>>  $ajaranBySlot
      * @param  Collection<int, object>  $labLocations
      * @return array<string, mixed>|null
      */
     private function matchScan(
         array $scan,
-        Collection $pinjamanBySlot,
+        Collection $pinjamanByDate,
         Collection $ajaranBySlot,
         Collection $labLocations
     ): ?array {
-        $pinjaman = $pinjamanBySlot->get($scan['date'].'|'.$scan['kelas_id'], collect());
+        $pinjamanHariIni = $pinjamanByDate->get($scan['date'], collect());
+
+        $pinjaman = $pinjamanHariIni->filter(
+            fn (JadwalPinjaman $jadwal) => $jadwal->kelas_id === null
+                || (int) $jadwal->kelas_id === $scan['kelas_id']
+        );
+
         $best = $this->bestCandidate($pinjaman, $scan, $labLocations);
 
         if ($best !== null) {
             return $this->formatResult('pinjaman', $best, $scan);
         }
 
-        $ajaran = $ajaranBySlot->get($scan['day'].'|'.$scan['kelas_id'], collect());
+        $ajaran = $ajaranBySlot
+            ->get($scan['day'].'|'.$scan['kelas_id'], collect())
+            ->reject(fn (JadwalAjaran $jadwal) => $this->isSuppressed($jadwal, $pinjamanHariIni));
+
         $best = $this->bestCandidate($ajaran, $scan, $labLocations);
 
         if ($best !== null) {
@@ -363,6 +388,80 @@ class AttendanceScheduleMatcher
         }
 
         return null;
+    }
+
+    /**
+     * Apakah jadwal reguler kalah prioritas dari pinjaman pada tanggal yang sama.
+     *
+     * Supresi berlaku bila rentang waktu kedua jadwal tumpang tindih dan
+     * keduanya memakai ruangan/labkom yang sama ATAU ditujukan untuk kelas
+     * yang sama.
+     *
+     * @param  Collection<int, JadwalPinjaman>  $pinjaman
+     */
+    private function isSuppressed(JadwalAjaran $ajaran, Collection $pinjaman): bool
+    {
+        foreach ($pinjaman as $jadwal) {
+            if (! $this->sharesRoomOrClass($jadwal, $ajaran)) {
+                continue;
+            }
+
+            if ($this->timeOverlaps($jadwal, $ajaran)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Apakah dua jadwal memakai ruangan yang sama atau kelas yang sama.
+     */
+    private function sharesRoomOrClass(
+        JadwalPinjaman|JadwalAjaran $left,
+        JadwalPinjaman|JadwalAjaran $right
+    ): bool {
+        if ($left->kelas_id !== null
+            && $right->kelas_id !== null
+            && (int) $left->kelas_id === (int) $right->kelas_id) {
+            return true;
+        }
+
+        $leftRuang = $left->ruang_ajaran_id;
+        $rightRuang = $right->ruang_ajaran_id;
+
+        if ($leftRuang !== null
+            && $rightRuang !== null
+            && (int) $leftRuang === (int) $rightRuang) {
+            return true;
+        }
+
+        $leftLabkom = $left->ruangAjaran?->labkom_id;
+        $rightLabkom = $right->ruangAjaran?->labkom_id;
+
+        return $leftLabkom !== null
+            && $rightLabkom !== null
+            && (int) $leftLabkom === (int) $rightLabkom;
+    }
+
+    /**
+     * Apakah rentang waktu dua jadwal saling tumpang tindih.
+     */
+    private function timeOverlaps(
+        JadwalPinjaman|JadwalAjaran $left,
+        JadwalPinjaman|JadwalAjaran $right
+    ): bool {
+        $leftMulai = $this->toMinutes($left->getRawOriginal('jam_mulai'));
+        $leftSelesai = $this->toMinutes($left->getRawOriginal('jam_selesai'));
+        $rightMulai = $this->toMinutes($right->getRawOriginal('jam_mulai'));
+        $rightSelesai = $this->toMinutes($right->getRawOriginal('jam_selesai'));
+
+        if ($leftMulai === null || $leftSelesai === null
+            || $rightMulai === null || $rightSelesai === null) {
+            return false;
+        }
+
+        return $leftMulai < $rightSelesai && $leftSelesai > $rightMulai;
     }
 
     /**
@@ -516,13 +615,21 @@ class AttendanceScheduleMatcher
             ? ($jadwal->guru ?? $mapel?->guru)
             : $mapel?->guru;
 
+        $guruNama = $guru?->pengguna?->nama;
+
+        // Pinjaman tidak selalu punya mapel/guru formal; akun peminjam menjadi
+        // penanggung jawab yang ditampilkan (issue #32).
+        if ($guruNama === null && $source === 'pinjaman' && $jadwal instanceof JadwalPinjaman) {
+            $guruNama = $jadwal->peminjam?->name;
+        }
+
         return [
             'jenis_jadwal' => $source,
             'jadwal_id' => (int) $jadwal->getKey(),
             'mapel_id' => $mapel?->id !== null ? (int) $mapel->id : null,
             'mapel' => $this->resolveMapelName($jadwal, $mapel, $guru, $source),
             'guru_id' => $guru?->id !== null ? (int) $guru->id : null,
-            'guru' => $guru?->pengguna?->nama,
+            'guru' => $guruNama,
             'kelas_id' => (int) $jadwal->kelas_id,
             'ruang_ajaran_id' => $jadwal->ruang_ajaran_id !== null
                 ? (int) $jadwal->ruang_ajaran_id

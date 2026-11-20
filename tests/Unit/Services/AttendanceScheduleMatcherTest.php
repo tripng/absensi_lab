@@ -387,7 +387,7 @@ it('falls back to keterangan for a pinjaman without mapel_id', function () {
         ->jenis_jadwal->toBe('pinjaman')
         ->mapel->toBe('Praktikum Jaringan')
         ->mapel_id->toBeNull()
-        ->guru->toBeNull();
+        ->guru->toBe('Peminjam Fallback Keterangan');
 });
 
 it('uses the pinjaman label when a one-time schedule has no mapel or keterangan', function () {
@@ -415,7 +415,7 @@ it('uses the pinjaman label when a one-time schedule has no mapel or keterangan'
         ->jenis_jadwal->toBe('pinjaman')
         ->mapel->toBe('Peminjaman Lab')
         ->mapel_id->toBeNull()
-        ->guru->toBeNull();
+        ->guru->toBe('Peminjam Fallback Label');
 });
 
 it('keeps the explicit mapel ahead of the guru mapel fallback', function () {
