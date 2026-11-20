@@ -23,6 +23,9 @@ use Illuminate\Support\Facades\DB;
  * Sejak issue #28, ditambah regresi kasus nyata: ruangan manual tanpa
  * `labkom_id` (`ruang_ajaran.labkom_id` NULL), scan 14:06 untuk jadwal 15:00
  * (buffer masuk 60 menit), serta jadwal kelas X.1 tanpa `mapel_id`.
+ *
+ * Sejak issue #32, ditambah pengujian slot jadwal yang bertabrukan dengan
+ * `jadwal_pinjaman` pada API `/api/data/log-akses` dan halaman web `/data`.
  */
 beforeEach(function () {
     $this->artisan('db:seed', ['--class' => MasterTablesSeeder::class]);
@@ -407,5 +410,74 @@ it('exposes a manual room matched through reader name overlap in the web table p
             ->where('absensi.data.0.guru', $this->guruNama)
             ->where('absensi.data.0.jenis_jadwal', 'ajaran')
             ->where('absensi.data.0.jam_pelajaran', '15:00 - 17:00')
+        );
+});
+
+it('exposes the pinjaman jadwal in the API payload when the scan falls on a colliding slot', function () {
+    $pinjamanMapelId = DB::table('mapel')->insertGetId([
+        'kode_mapel' => 'PJM2',
+        'nama_mapel' => 'Mapel Pinjaman Overlap',
+        'kelompok' => 'praktik',
+        'guru_id' => $this->guruId,
+    ]);
+
+    // Bertabrakan parsial dengan jadwal reguler Senin 08:00-09:00.
+    DB::table('jadwal_pinjaman')->insert([
+        'mapel_id' => $pinjamanMapelId,
+        'peminjam_user_id' => User::where('email', 'admin@absensi.com')->value('id'),
+        'ruang_ajaran_id' => $this->ruangId,
+        'kelas_id' => $this->kelasId,
+        'tanggal' => '2026-11-16',
+        'jam_mulai' => '08:30:00',
+        'jam_selesai' => '10:00:00',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    ($this->insertScan)('FEATURE-MATCHER-SISWA', '2026-11-16 08:45:00');
+
+    $this->withHeaders(($this->apiHeaders)())
+        ->getJson('/api/data/log-akses')
+        ->assertOk()
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.uid', 'FEATURE-MATCHER-SISWA')
+        ->assertJsonPath('data.0.mapel', 'Mapel Pinjaman Overlap')
+        ->assertJsonPath('data.0.guru', $this->guruNama)
+        ->assertJsonPath('data.0.jenis_jadwal', 'pinjaman')
+        ->assertJsonPath('data.0.jam_pelajaran', '08:30 - 10:00');
+});
+
+it('exposes the pinjaman jadwal in the web table when the scan falls on a colliding slot', function () {
+    $pinjamanMapelId = DB::table('mapel')->insertGetId([
+        'kode_mapel' => 'PJM2',
+        'nama_mapel' => 'Mapel Pinjaman Overlap',
+        'kelompok' => 'praktik',
+        'guru_id' => $this->guruId,
+    ]);
+
+    // Bertabrakan parsial dengan jadwal reguler Senin 08:00-09:00.
+    DB::table('jadwal_pinjaman')->insert([
+        'mapel_id' => $pinjamanMapelId,
+        'peminjam_user_id' => User::where('email', 'admin@absensi.com')->value('id'),
+        'ruang_ajaran_id' => $this->ruangId,
+        'kelas_id' => $this->kelasId,
+        'tanggal' => '2026-11-16',
+        'jam_mulai' => '08:30:00',
+        'jam_selesai' => '10:00:00',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    ($this->insertScan)('FEATURE-MATCHER-SISWA', '2026-11-16 08:45:00');
+
+    $this->get('/data')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('Data/Index')
+            ->has('absensi.data', 1)
+            ->where('absensi.data.0.mapel', 'Mapel Pinjaman Overlap')
+            ->where('absensi.data.0.guru', $this->guruNama)
+            ->where('absensi.data.0.jenis_jadwal', 'pinjaman')
+            ->where('absensi.data.0.jam_pelajaran', '08:30 - 10:00')
         );
 });
