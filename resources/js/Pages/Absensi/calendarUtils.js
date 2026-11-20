@@ -115,16 +115,24 @@ function sharesRoomOrClass(a, b) {
 function collidesWithPinjaman(recurring, pinjamanList) {
   const mulai = toMinutes(recurring?.jam_mulai);
   const selesai = toMinutes(recurring?.jam_selesai);
-  if (mulai === null || selesai === null || mulai >= selesai) return false;
+  if (mulai === null || selesai === null || mulai >= selesai) {
+    return false;
+  }
 
   for (const pinjaman of pinjamanList) {
-    if (!sharesRoomOrClass(recurring, pinjaman)) continue;
+    if (!sharesRoomOrClass(recurring, pinjaman)) {
+      continue;
+    }
 
     const pinjamMulai = toMinutes(pinjaman?.jam_mulai);
-    const pinjamSelesai = toMinutes(pinjaman?.jam_selesai);
-    if (pinjamMulai === null || pinjamSelesai === null) continue;
+    const pinjamSelesi = toMinutes(pinjaman?.jam_selesai);
+    if (pinjamMulai === null || pinjamSelesi === null) {
+      continue;
+    }
 
-    if (mulai < pinjamSelesai && selesai > pinjamMulai) return true;
+    if (mulai < pinjamSelesi && selesai > pinjamMulai) {
+      return true;
+    }
   }
 
   return false;

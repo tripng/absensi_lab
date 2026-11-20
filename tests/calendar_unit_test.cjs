@@ -88,6 +88,31 @@
   const spillover = nov.find((d) => d.status === 'spillover');
   check(spillover.schedules === undefined, 'spillover tidak diberi jadwal');
 
+  // ------------------------------------------------------------------
+  // Pemetaan jadwal ke sel kalender — collision dengan jadwal pinjaman (issue #32)
+  // ------------------------------------------------------------------
+  console.log('\n=== NOVEMBER 2026 — TABSAN KELOMPOK JADWAL PINJAMAN ===');
+  const schedulesCollision = {
+    recurring: [
+      { id: 101, type: 'recurring', hari: 'senin', jam_mulai: '07:00', jam_selesai: '08:30', ruang_ajaran_id: 7 },
+    ],
+    pinjaman: [
+      { id: 203, type: 'one-time', hari: null, tanggal: '2026-11-16', jam_mulai: '07:00', jam_selesai: '08:30', ruang_ajaran_id: 7 },
+    ],
+  };
+
+  const nov16 = generateCalendarDays(2026, 10, null, [], schedulesCollision).find((d) => d.day === 16);
+  check(nov16?.scheduleCount === 1, '16 Nov hanya memuat 1 jadwal (pinjaman) karena bertabrakan', `actual=${nov16?.scheduleCount}`);
+  check(
+    nov16?.schedules.map((s) => s.id).join(',') === '203',
+    'day.schedules hanya memuat jadwal pinjaman, tanpa duplikasi jadwal berulang',
+    `actual=${nov16?.schedules.map((s) => s.id).join(',')}`
+  );
+  check(
+    nov16?.schedules.every((s) => s.type === 'one-time'),
+    'sel tanggal bertabrakan hanya memuat jadwal pinjaman'
+  );
+
   if (failed > 0) {
     console.log(`\n${failed} CHECK(S) FAILED`);
     process.exit(1);
