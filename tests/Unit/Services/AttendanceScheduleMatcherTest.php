@@ -543,3 +543,113 @@ it('shows the keterangan for a real-world style manual room scan without mapel_i
         ->kelas_id->toBe($this->kelasId)
         ->dalam_buffer->toBeTrue();
 });
+
+it('prefers jadwal_pinjaman when times collide exactly with the recurring schedule', function () {
+    DB::table('jadwal_pinjaman')->insert([
+        'mapel_id' => $this->mapelPinjamanId,
+        'peminjam_user_id' => DB::table('users')->insertGetId([
+            'name' => 'Peminjam Collisi',
+            'email' => 'peminjam.collisi@example.test',
+            'password' => 'x',
+        ]),
+        'ruang_ajaran_id' => $this->ruangId,
+        'kelas_id' => $this->kelasId,
+        'tanggal' => '2026-11-16',
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '09:00:00',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $result = $this->matcher->matchOne(($this->scan)('08:10'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('pinjaman')
+        ->mapel->toBe('Mapel Pinjaman')
+        ->guru->toBe('Guru Mapel')
+        ->jam_mulai->toBe('08:00')
+        ->jam_selesai->toBe('09:00')
+        ->dalam_buffer->toBeTrue();
+});
+
+it('prioritizes a pinjaman when its interval only partially overlaps the recurring schedule', function () {
+    ($this->insertJadwalAjaran)([
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '10:00:00',
+    ]);
+
+    DB::table('jadwal_pinjaman')->insert([
+        'mapel_id' => $this->mapelPinjamanId,
+        'peminjam_user_id' => DB::table('users')->insertGetId([
+            'name' => 'Peminjam Partial',
+            'email' => 'peminjam.partial@example.test',
+            'password' => 'x',
+        ]),
+        'ruang_ajaran_id' => $this->ruangId,
+        'kelas_id' => $this->kelasId,
+        'tanggal' => '2026-11-16',
+        'jam_mulai' => '09:00:00',
+        'jam_selesai' => '11:00:00',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $result = $this->matcher->matchOne(($this->scan)('09:15'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('pinjaman')
+        ->mapel->toBe('Mapel Pinjaman')
+        ->guru->toBe('Guru Mapel')
+        ->jam_mulai->toBe('09:00')
+        ->jam_selesai->toBe('11:00');
+});
+
+it('suppresses the recurring schedule when the room is borrowed by another class', function () {
+    DB::table('jadwal_pinjaman')->insert([
+        'mapel_id' => $this->mapelPinjamanId,
+        'peminjam_user_id' => DB::table('users')->insertGetId([
+            'name' => 'Peminjam Kosedul',
+            'email' => 'peminjam.kosedul@example.test',
+            'password' => 'x',
+        ]),
+        'ruang_ajaran_id' => $this->ruangId,
+        'kelas_id' => $this->kelasLainId,
+        'tanggal' => '2026-11-16',
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '09:00:00',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    // Siswa X.1 di lab yang dipinjam X.2 pada tanggal itu tidak mendapat jadwal reguler.
+    expect($this->matcher->matchOne(($this->scan)('08:10')))->toBeNull();
+});
+
+it('matches a general room pinjaman for any student class', function () {
+    DB::table('jadwal_pinjaman')->insert([
+        'mapel_id' => null,
+        'peminjam_user_id' => DB::table('users')->insertGetId([
+            'name' => 'Peminjam Umum Matcher',
+            'email' => 'peminjam.umum.matcher@example.test',
+            'password' => 'x',
+        ]),
+        'ruang_ajaran_id' => $this->ruangId,
+        'kelas_id' => null,
+        'tanggal' => '2026-11-16',
+        'jam_mulai' => '08:00:00',
+        'jam_selesai' => '09:00:00',
+        'keterangan' => 'Peminjaman Umum Matcher',
+        'created_at' => now(),
+        'updated_at' => now(),
+    ]);
+
+    $result = $this->matcher->matchOne(($this->scan)('08:10'));
+
+    expect($result)
+        ->not->toBeNull()
+        ->jenis_jadwal->toBe('pinjaman')
+        ->mapel->toBe('Peminjaman Umum Matcher')
+        ->guru->toBe('Peminjam Umum Matcher');
+});
