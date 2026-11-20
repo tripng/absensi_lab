@@ -82,6 +82,54 @@ function byStartTime(a, b) {
   return String(a?.jam_mulai ?? '').localeCompare(String(b?.jam_mulai ?? ''));
 }
 
+/** Ubah 'HH:MM' / 'HH:MM:SS' menjadi jumlah menit sejak tengah malam. */
+function toMinutes(value) {
+  const match = /^(\d{1,2}):(\d{2})/.exec(String(value ?? ''));
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+/** Apakah dua jadwal memakai ruangan yang sama atau kelas yang sama. */
+function sharesRoomOrClass(a, b) {
+  const aId = a?.ruang_ajaran_id;
+  const bId = b?.ruang_ajaran_id;
+  if (aId != null && bId != null && String(aId) === String(bId)) return true;
+
+  const aKelas = a?.kelas_id;
+  const bKelas = b?.kelas_id;
+  if (aKelas != null && bKelas != null && String(aKelas) === String(bKelas)) return true;
+
+  // Fallback untuk data ringkas tanpa id: bandingkan nama ruangan.
+  const aName = String(a?.ruangan ?? '').trim().toLowerCase();
+  const bName = String(b?.ruangan ?? '').trim().toLowerCase();
+  return aName !== '' && aName === bName;
+}
+
+/**
+ * Apakah jadwal berulang bertabrakan dengan salah satu jadwal pinjaman pada
+ * tanggal yang sama (ruangan/kelas sama + rentang waktu tumpang tindih).
+ */
+function collidesWithPinjaman(recurring, pinjamanList) {
+  const mulai = toMinutes(recurring?.jam_mulai);
+  const selesai = toMinutes(recurring?.jam_selesai);
+  if (mulai === null || selesai === null || mulai >= selesai) return false;
+
+  for (const pinjaman of pinjamanList) {
+    if (!sharesRoomOrClass(recurring, pinjaman)) continue;
+
+    const pinjamMulai = toMinutes(pinjaman?.jam_mulai);
+    const pinjamSelesai = toMinutes(pinjaman?.jam_selesai);
+    if (pinjamMulai === null || pinjamSelesai === null) continue;
+
+    if (mulai < pinjamSelesai && selesai > pinjamMulai) return true;
+  }
+
+  return false;
+}
+
 /**
  * Hasilkan array 35 sel kalendar (5 minggu x 7 hari) untuk sebuah
  * bulan/tahun. Logika:
@@ -95,6 +143,9 @@ function byStartTime(a, b) {
  *  - jadwal: hari aktif memuat jadwal berulang yang `hari`-nya cocok dan
  *    jadwal pinjaman yang `tanggal`-nya sama; hasilnya di `schedules` dan
  *    jumlahnya di `scheduleCount`.
+ *  - Prioritas pinjaman (issue #32): jadwal berulang yang ruangannya sama dan
+ *    rentang waktunya tumpang tindih dengan pinjaman pada tanggal tersebut
+ *    disaring keluar, sehingga kalender hanya menampilkan pinjaman aktif.
  *
  * @param {number} year
  * @param {number} monthIndex 0-based
@@ -129,9 +180,14 @@ export function generateCalendarDays(year, monthIndex, selectedDay = null, logAk
     const hari = dayNames[new Date(year, monthIndex, d).getDay()];
 
     // Gabungkan jadwal berulang (cocok `hari`) + pinjaman (cocok `tanggal`).
+    // Berulang yang bertabrakan ruangan + waktu dengan pinjaman disaring.
+    const pinjamanHariIni = scheduleLookup.pinjaman.get(key) ?? [];
+    const recurringHariIni = (scheduleLookup.recurring.get(hari) ?? []).filter(
+      (item) => !collidesWithPinjaman(item, pinjamanHariIni)
+    );
     const daySchedules = [
-      ...(scheduleLookup.recurring.get(hari) ?? []),
-      ...(scheduleLookup.pinjaman.get(key) ?? []),
+      ...recurringHariIni,
+      ...pinjamanHariIni,
     ].sort(byStartTime);
 
     let status = 'present';
