@@ -17,6 +17,7 @@ Route::get('/docs', DocsController::class)->name('docs');
 Route::get('/api/openapi.yaml', [DocsController::class, 'apiYaml'])->name('api.openapi-yaml');
 
 Route::get('/absensi', [AbsensiController::class, 'index'])->name('absensi');
+Route::get('/absensi/day-detail', [AbsensiController::class, 'dayDetail'])->name('absensi.day-detail');
 Route::get('/data', [DataController::class, 'index'])->name('data');
 Route::get('/data/export', [DataController::class, 'export'])->name('data.export');
 
