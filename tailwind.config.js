@@ -19,14 +19,14 @@ export default {
                 // are actually generated. camelCase keys (surfaceContainerLowest)
                 // are silently ignored -> no CSS output, leaving bg-surface-*
                 // classes unstyled.
-                primary: '#2a14b4',
-                'primary-container': '#4338ca',
+                primary: '#15803d',
+                'primary-container': '#16a34a',
                 'on-primary': '#ffffff',
-                'primary-fixed': '#e3dfff',
-                'primary-fixed-dim': '#c3c0ff',
-                'on-primary-fixed': '#100069',
-                'on-primary-fixed-variant': '#372abf',
-                'inverse-primary': '#c3c0ff',
+                'primary-fixed': '#d1fae5',
+                'primary-fixed-dim': '#86efac',
+                'on-primary-fixed': '#064e3b',
+                'on-primary-fixed-variant': '#15803d',
+                'inverse-primary': '#86efac',
                 secondary: '#006591',
                 'on-secondary': '#ffffff',
                 'secondary-fixed': '#c9e6ff',
