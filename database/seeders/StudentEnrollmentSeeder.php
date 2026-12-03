@@ -27,15 +27,15 @@ class StudentEnrollmentSeeder extends Seeder
         $kelasX1 = $this->ensureClass('X.1', 'X', '2026/2027');
         $kelasXI1 = $this->ensureClass('XI.1', 'XI', '2027/2028');
 
-        $ahmadId = $this->ensureStudent('0061234567', 'Ahmad Fauzi', 2026);
-        $sitiId = $this->ensureStudent('0067654321', 'Siti Nurhaliza', 2026);
+        $ahmadNisn = $this->ensureStudent('0061234567', 'Ahmad Fauzi', 2026);
+        $sitiNisn = $this->ensureStudent('0067654321', 'Siti Nurhaliza', 2026);
 
-        $this->ensureEnrollment($ahmadId, $kelasX1, $year2026, 'promoted');
-        $this->ensureEnrollment($ahmadId, $kelasXI1, $year2027, 'active');
-        $this->ensureEnrollment($sitiId, $kelasX1, $year2026, 'active');
+        $this->ensureEnrollment($ahmadNisn, $kelasX1, $year2026, 'promoted');
+        $this->ensureEnrollment($ahmadNisn, $kelasXI1, $year2027, 'active');
+        $this->ensureEnrollment($sitiNisn, $kelasX1, $year2026, 'active');
 
-        DB::table('siswa')->where('id', $ahmadId)->update(['kelas_id' => $kelasXI1]);
-        DB::table('siswa')->where('id', $sitiId)->update(['kelas_id' => $kelasX1]);
+        DB::table('siswa')->where('nisn', $ahmadNisn)->update(['kelas_id' => $kelasXI1]);
+        DB::table('siswa')->where('nisn', $sitiNisn)->update(['kelas_id' => $kelasX1]);
     }
 
     protected function ensureClass(string $namaKelas, string $tingkat, string $tahunAjaran): int
@@ -58,19 +58,19 @@ class StudentEnrollmentSeeder extends Seeder
         ]);
     }
 
-    protected function ensureStudent(string $nisn, string $nama, int $tahunMasuk): int
+    protected function ensureStudent(string $nisn, string $nama, int $tahunMasuk): string
     {
         $existing = DB::table('siswa')->where('nisn', $nisn)->first();
 
         if ($existing) {
-            DB::table('pengguna')->where('id', $existing->id)->update([
+            DB::table('pengguna')->where('id', $existing->pengguna_id)->update([
                 'tipe' => 'siswa',
                 'nama' => $nama,
                 'status_aktif' => 'aktif',
                 'updated_at' => now(),
             ]);
 
-            return (int) $existing->id;
+            return (string) $existing->nisn;
         }
 
         $penggunaId = (int) DB::table('pengguna')->insertGetId([
@@ -82,19 +82,19 @@ class StudentEnrollmentSeeder extends Seeder
         ]);
 
         DB::table('siswa')->insert([
-            'id' => $penggunaId,
+            'pengguna_id' => $penggunaId,
             'nisn' => $nisn,
             'tahun_masuk' => $tahunMasuk,
             'kelas_id' => null,
         ]);
 
-        return $penggunaId;
+        return $nisn;
     }
 
-    protected function ensureEnrollment(int $studentId, int $classId, int $academicYearId, string $status): void
+    protected function ensureEnrollment(string $studentNisn, int $classId, int $academicYearId, string $status): void
     {
         DB::table('student_enrollments')->updateOrInsert(
-            ['student_id' => $studentId, 'academic_year_id' => $academicYearId],
+            ['student_id' => $studentNisn, 'academic_year_id' => $academicYearId],
             [
                 'class_id' => $classId,
                 'status' => $status,

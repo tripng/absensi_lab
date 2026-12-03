@@ -16,6 +16,7 @@ class DatabaseSeeder extends Seeder
         $this->call([
             MasterTablesSeeder::class,
             StudentEnrollmentSeeder::class,
+            JadwalAjaranSeeder::class,
         ]);
     }
 }

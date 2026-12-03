@@ -2,24 +2,22 @@
 
 use App\Http\Controllers\AbsensiController;
 use App\Http\Controllers\DataController;
+use App\Http\Controllers\DocsController;
 use App\Http\Controllers\ManagementClassController;
 use App\Http\Controllers\MasterDataController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\StudentEnrollmentController;
-use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
-use Inertia\Inertia;
 
 Route::get('/', function () {
-    return Inertia::render('Welcome', [
-        'canLogin' => Route::has('login'),
-        'canRegister' => Route::has('register'),
-        'laravelVersion' => Application::VERSION,
-        'phpVersion' => PHP_VERSION,
-    ]);
+    return redirect()->route('absensi');
 });
 
+Route::get('/docs', DocsController::class)->name('docs');
+Route::get('/api/openapi.yaml', [DocsController::class, 'apiYaml'])->name('api.openapi-yaml');
+
 Route::get('/absensi', [AbsensiController::class, 'index'])->name('absensi');
+Route::get('/absensi/day-detail', [AbsensiController::class, 'dayDetail'])->name('absensi.day-detail');
 Route::get('/data', [DataController::class, 'index'])->name('data');
 Route::get('/data/export', [DataController::class, 'export'])->name('data.export');
 

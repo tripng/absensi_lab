@@ -14,7 +14,7 @@ class StudentEnrollment extends Model
     ];
 
     protected $casts = [
-        'student_id' => 'integer',
+        'student_id' => 'string',
         'class_id' => 'integer',
         'academic_year_id' => 'integer',
         'status' => 'string',
@@ -22,7 +22,8 @@ class StudentEnrollment extends Model
 
     public function siswa(): BelongsTo
     {
-        return $this->belongsTo(Siswa::class, 'student_id', 'id');
+        // student_id (nisn string) → siswa.nisn
+        return $this->belongsTo(Siswa::class, 'student_id', 'nisn');
     }
 
     public function kelas(): BelongsTo

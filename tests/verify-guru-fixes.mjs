@@ -19,7 +19,7 @@ function check(condition, label, detail = '') {
 }
 
 const stamp = Date.now();
-const guruName = `Guru E2E ${stamp}`;
+const guruNames = [`Guru E2E ${stamp} A`, `Guru E2E ${stamp} B`];
 
 const browser = await chromium.launch({
   headless: true,
@@ -64,45 +64,55 @@ try {
   console.log('PASS: halaman /master-data/guru terbuka');
 
   // ------------------------------------------------------------------
-  // NIP kosong + uji 419 pada POST pertama setelah login fresh.
+  // Dua guru berturut-turut tanpa NIP + uji 419 pada POST pertama
+  // setelah login fresh. Keduanya harus tampil dengan NIP kosong.
   // ------------------------------------------------------------------
-  await page.getByRole('button', { name: 'Tambah Guru', exact: true }).click();
-  const form = page.locator('#modal form');
-  await form.waitFor({ state: 'visible' });
-  await page.fill('#modal input[name="nama"]', guruName);
-  await page.fill('#modal input[name="jabatan"]', 'Verifikasi');
-  // NIP sengaja dikosongkan.
+  async function createGuruWithoutNip(nama) {
+    await page.getByRole('button', { name: 'Tambah Guru', exact: true }).click();
+    const form = page.locator('#modal form');
+    await form.waitFor({ state: 'visible' });
+    await page.fill('#modal input[name="nama"]', nama);
+    await page.fill('#modal input[name="jabatan"]', 'Verifikasi');
+    // NIP sengaja dikosongkan.
 
-  await form.locator('button[type="submit"]').click();
-
-  let modalClosed = true;
-  try {
+    await form.locator('button[type="submit"]').click();
     await page.locator('#modal').waitFor({ state: 'detached', timeout: 15000 });
-  } catch {
-    modalClosed = false;
+    await page.waitForFunction(
+      () => document.querySelector('[role="status"]')?.innerText.includes('berhasil ditambahkan'),
+      { timeout: 15000 },
+    );
   }
 
-  check(guruPostStatuses.length > 0, 'POST /master-data/guru terkirim', JSON.stringify(guruPostStatuses));
+  for (const nama of guruNames) {
+    await createGuruWithoutNip(nama);
+    console.log(`PASS: create guru NIP kosong (${nama})`);
+  }
+  console.log('PASS: flash create tampil untuk kedua guru');
+
+  check(guruPostStatuses.length === guruNames.length, 'POST /master-data/guru terkirim untuk setiap guru', JSON.stringify(guruPostStatuses));
   check(!guruPostStatuses.includes(419), 'no-419', `status=${JSON.stringify(guruPostStatuses)}`);
   check(
-    guruPostStatuses.every((status) => status !== 419) && (guruPostStatuses.includes(200) || guruPostStatuses.includes(302)),
+    guruPostStatuses.every((status) => status !== 419) && guruPostStatuses.every((status) => status === 200 || status === 302),
     'POST guru 200/302',
     `status=${JSON.stringify(guruPostStatuses)}`,
   );
-  check(modalClosed, 'create guru NIP kosong berhasil');
 
-  await page.waitForFunction(
-    () => document.querySelector('[role="status"]')?.innerText.includes('berhasil ditambahkan'),
-    { timeout: 15000 },
-  );
-  console.log('PASS: flash create tampil');
+  for (const [index, nama] of guruNames.entries()) {
+    const row = page.locator('tbody tr').filter({ hasText: nama }).first();
+    await row.waitFor({ state: 'visible', timeout: 15000 });
+    check((await page.locator('tbody tr').filter({ hasText: nama }).count()) === 1, `guru tanpa NIP #${index + 1} tampil di tabel`);
 
-  const createdRow = page.locator('tbody tr').filter({ hasText: guruName }).first();
-  await createdRow.waitFor({ state: 'visible', timeout: 15000 });
-  check((await page.locator('tbody tr').filter({ hasText: guruName }).count()) === 1, 'guru NIP kosong tampil di tabel');
+    const nipText = (await row.locator('td').nth(1).innerText()).trim();
+    check(nipText === '-', `nip-empty #${index + 1}`, `nip="${nipText}"`);
+  }
 
-  const nipText = (await createdRow.locator('td').nth(1).innerText()).trim();
-  check(nipText === '', 'nip-empty', `nip="${nipText}"`);
+  // Form edit tidak boleh mengekspos sentinel internal.
+  await page.locator('tbody tr').filter({ hasText: guruNames[0] }).first().locator('button[title="Edit"]').click();
+  await page.locator('#modal form').waitFor({ state: 'visible' });
+  const editNip = await page.locator('#modal input[name="nip"]').inputValue();
+  check(editNip === '', 'form edit menampilkan NIP kosong', `nip="${editNip}"`);
+  await page.getByRole('button', { name: 'Batal' }).click();
+  await page.locator('#modal').waitFor({ state: 'detached' });
 
   // ------------------------------------------------------------------
   // Search nama + NIP (URL-driven, preserveState).
@@ -143,9 +153,10 @@ try {
   console.log('EXCEPTION:', error.message);
 } finally {
   try {
-    await page.goto(`${BASE_URL}/master-data/guru?search=${encodeURIComponent(guruName)}`, { waitUntil: 'networkidle' });
-    const leftover = page.locator('tbody tr').filter({ hasText: guruName });
-    if (await leftover.count()) {
+    await page.goto(`${BASE_URL}/master-data/guru?search=${encodeURIComponent(`Guru E2E ${stamp}`)}`, { waitUntil: 'networkidle' });
+    for (let i = 0; i < guruNames.length + 1; i++) {
+      const leftover = page.locator('tbody tr').filter({ hasText: `Guru E2E ${stamp}` });
+      if ((await leftover.count()) === 0) break;
       await leftover.first().locator('button[title="Hapus"]').click();
       await page.waitForTimeout(1500);
     }

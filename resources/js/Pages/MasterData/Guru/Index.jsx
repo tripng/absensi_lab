@@ -127,7 +127,7 @@ export default function GuruIndex({ guruList = [], formConfig = {} }) {
                       <tr key={row.id} className="hover:bg-surface-container transition-colors">
                         {columns.map((c) => (
                           <td key={c.key} className="px-space-md py-space-sm text-on-surface">
-                            {row[c.key] ?? '-'}
+                            {c.key === 'nip' ? (row.nip ? row.nip : '-') : (row[c.key] ?? '-')}
                           </td>
                         ))}
                         <td className="px-space-md py-space-sm text-right">

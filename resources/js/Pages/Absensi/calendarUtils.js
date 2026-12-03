@@ -48,6 +48,96 @@ function padDate(year, monthIndex, day) {
   return `${year}-${mm}-${dd}`;
 }
 
+// Nama hari Indonesia; index = Date.getDay() (0 = Minggu).
+const dayNames = ['minggu', 'senin', 'selasa', 'rabu', 'kamis', 'jumat', 'sabtu'];
+
+/**
+ * Bangun lookup jadwal dari prop `schedules` backend (issue #30):
+ *  - recurring: Map hari ('senin'..'minggu') -> [jadwal berulang]
+ *  - pinjaman: Map tanggal 'YYYY-MM-DD' -> [jadwal pinjaman]
+ */
+function buildScheduleLookups(schedules = {}) {
+  const recurring = new Map();
+  const pinjaman = new Map();
+
+  for (const item of schedules?.recurring ?? []) {
+    const key = String(item?.hari ?? '').toLowerCase();
+    if (!key) continue;
+    if (!recurring.has(key)) recurring.set(key, []);
+    recurring.get(key).push(item);
+  }
+
+  for (const item of schedules?.pinjaman ?? []) {
+    const key = item?.tanggal;
+    if (!key) continue;
+    if (!pinjaman.has(key)) pinjaman.set(key, []);
+    pinjaman.get(key).push(item);
+  }
+
+  return { recurring, pinjaman };
+}
+
+/** Urutkan jadwal dalam satu hari berdasarkan jam_mulai. */
+function byStartTime(a, b) {
+  return String(a?.jam_mulai ?? '').localeCompare(String(b?.jam_mulai ?? ''));
+}
+
+/** Ubah 'HH:MM' / 'HH:MM:SS' menjadi jumlah menit sejak tengah malam. */
+function toMinutes(value) {
+  const match = /^(\d{1,2}):(\d{2})/.exec(String(value ?? ''));
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours > 23 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+/** Apakah dua jadwal memakai ruangan yang sama atau kelas yang sama. */
+function sharesRoomOrClass(a, b) {
+  const aId = a?.ruang_ajaran_id;
+  const bId = b?.ruang_ajaran_id;
+  if (aId != null && bId != null && String(aId) === String(bId)) return true;
+
+  const aKelas = a?.kelas_id;
+  const bKelas = b?.kelas_id;
+  if (aKelas != null && bKelas != null && String(aKelas) === String(bKelas)) return true;
+
+  // Fallback untuk data ringkas tanpa id: bandingkan nama ruangan.
+  const aName = String(a?.ruangan ?? '').trim().toLowerCase();
+  const bName = String(b?.ruangan ?? '').trim().toLowerCase();
+  return aName !== '' && aName === bName;
+}
+
+/**
+ * Apakah jadwal berulang bertabrakan dengan salah satu jadwal pinjaman pada
+ * tanggal yang sama (ruangan/kelas sama + rentang waktu tumpang tindih).
+ */
+function collidesWithPinjaman(recurring, pinjamanList) {
+  const mulai = toMinutes(recurring?.jam_mulai);
+  const selesai = toMinutes(recurring?.jam_selesai);
+  if (mulai === null || selesai === null || mulai >= selesai) {
+    return false;
+  }
+
+  for (const pinjaman of pinjamanList) {
+    if (!sharesRoomOrClass(recurring, pinjaman)) {
+      continue;
+    }
+
+    const pinjamMulai = toMinutes(pinjaman?.jam_mulai);
+    const pinjamSelesi = toMinutes(pinjaman?.jam_selesai);
+    if (pinjamMulai === null || pinjamSelesi === null) {
+      continue;
+    }
+
+    if (mulai < pinjamSelesi && selesai > pinjamMulai) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Hasilkan array 35 sel kalendar (5 minggu x 7 hari) untuk sebuah
  * bulan/tahun. Logika:
@@ -58,17 +148,25 @@ function padDate(year, monthIndex, day) {
  *      * 'masuk'  — ada setidaknya satu scan masuk pada tanggal itu
  *      * 'keluar' — tidak ada scan masuk tapi ada scan keluar
  *      * 'present' — hari aktif tanpa data log (hari kerja normal)
+ *  - jadwal: hari aktif memuat jadwal berulang yang `hari`-nya cocok dan
+ *    jadwal pinjaman yang `tanggal`-nya sama; hasilnya di `schedules` dan
+ *    jumlahnya di `scheduleCount`.
+ *  - Prioritas pinjaman (issue #32): jadwal berulang yang ruangannya sama dan
+ *    rentang waktunya tumpang tindih dengan pinjaman pada tanggal tersebut
+ *    disaring keluar, sehingga kalender hanya menampilkan pinjaman aktif.
  *
  * @param {number} year
  * @param {number} monthIndex 0-based
  * @param {number|null} selectedDay tanggal yang dipilih (default hari ini jika di bulan ini)
  * @param {Array<{date:string,masuk:number,keluar:number}>} logAkses data dari backend
+ * @param {{recurring?: Array<object>, pinjaman?: Array<object>}} schedules prop jadwal dari backend
  */
-export function generateCalendarDays(year, monthIndex, selectedDay = null, logAkses = []) {
+export function generateCalendarDays(year, monthIndex, selectedDay = null, logAkses = [], schedules = {}) {
   const first = new Date(year, monthIndex, 1);
   const firstDay = first.getDay();
   const total = daysInMonth(year, monthIndex);
   const logLookup = buildLogLookup(logAkses);
+  const scheduleLookup = buildScheduleLookups(schedules);
 
   const days = [];
 
@@ -87,6 +185,18 @@ export function generateCalendarDays(year, monthIndex, selectedDay = null, logAk
   for (let d = 1; d <= total; d++) {
     const key = padDate(year, monthIndex, d);
     const log = logLookup.get(key);
+    const hari = dayNames[new Date(year, monthIndex, d).getDay()];
+
+    // Gabungkan jadwal berulang (cocok `hari`) + pinjaman (cocok `tanggal`).
+    // Berulang yang bertabrakan ruangan + waktu dengan pinjaman disaring.
+    const pinjamanHariIni = scheduleLookup.pinjaman.get(key) ?? [];
+    const recurringHariIni = (scheduleLookup.recurring.get(hari) ?? []).filter(
+      (item) => !collidesWithPinjaman(item, pinjamanHariIni)
+    );
+    const daySchedules = [
+      ...recurringHariIni,
+      ...pinjamanHariIni,
+    ].sort(byStartTime);
 
     let status = 'present';
     let counts = undefined;
@@ -101,7 +211,13 @@ export function generateCalendarDays(year, monthIndex, selectedDay = null, logAk
       }
     }
 
-    days.push({ day: d, status, counts });
+    days.push({
+      day: d,
+      status,
+      counts,
+      schedules: daySchedules,
+      scheduleCount: daySchedules.length,
+    });
   }
 
   // spillover akhir (melengkapi hingga 35 sel)

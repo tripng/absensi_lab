@@ -5,7 +5,7 @@ import DetailPanel from './DetailPanel';
 import Navbar from './Navbar';
 import Topbar from './Topbar';
 
-export default function AbsensiIndex({ stats = null, logAkses = [], lastScans = null }) {
+export default function AbsensiIndex({ stats = null, logAkses = [], lastScans = null, schedules = null }) {
   return (
     <div className="flex h-screen overflow-hidden bg-background text-on-surface">
       {/* Sidebar navigation */}
@@ -27,7 +27,7 @@ export default function AbsensiIndex({ stats = null, logAkses = [], lastScans = 
 
             {/* Main Canvas: 65% Calendar + 35% Detail Panel */}
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-space-lg items-start pb-space-xl">
-              <CalendarGrid logAkses={logAkses} />
+              <CalendarGrid logAkses={logAkses} schedules={schedules} />
               <DetailPanel lastScans={lastScans} />
             </div>
           </div>

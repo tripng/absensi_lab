@@ -14,6 +14,11 @@ return [
     |
     */
 
+    'absensi_api' => [
+        'username' => env('APP_API_USERNAME'),
+        'password' => env('APP_API_PASSWORD'),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

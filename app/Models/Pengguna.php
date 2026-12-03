@@ -33,7 +33,7 @@ class Pengguna extends Model
 
     public function siswa(): HasOne
     {
-        // Shared-PK: siswa.id == pengguna.id
-        return $this->hasOne(Siswa::class, 'id', 'id');
+        // siswa.pengguna_id → pengguna.id
+        return $this->hasOne(Siswa::class, 'pengguna_id', 'id');
     }
 }

@@ -38,6 +38,16 @@ class MasterDataController extends Controller
     ];
 
     /**
+     * Prefix sentinel internal untuk NIP kosong (issue #29).
+     *
+     * Kolom `guru.nip` bersifat NOT NULL + UNIQUE, sehingga banyak guru tanpa
+     * NIP tidak bisa semuanya disimpan sebagai ''. Nilai sentinel unik per
+     * baris (`_NO_NIP_{id}`) dipakai di database lalu dikembalikan menjadi ''
+     * pada layer presentasi (guruList / form edit).
+     */
+    protected const NIP_SENTINEL_PREFIX = '_NO_NIP_';
+
+    /**
      * Render dashboard master data (tanpa entity) atau halaman per entity.
      * Dashboard tetap mengirim semua list agar ringkasan + test existing utuh.
      */
@@ -76,6 +86,7 @@ class MasterDataController extends Controller
     public function store(Request $request, string $entity)
     {
         $this->ensureEntity($entity);
+        $this->normalizeNip($request, $entity);
         $validated = $request->validate($this->rules($entity));
         $this->createRecord($entity, $validated);
 
@@ -85,6 +96,7 @@ class MasterDataController extends Controller
     public function update(Request $request, string $entity, $id)
     {
         $this->ensureEntity($entity);
+        $this->normalizeNip($request, $entity);
         $validated = $request->validate($this->rules($entity, (int) $id));
         $this->updateRecord($entity, $id, $validated);
 
@@ -119,7 +131,7 @@ class MasterDataController extends Controller
             ->map(fn (Guru $g) => [
                 'id' => $g->id,
                 'nama' => $g->pengguna?->nama ?? '-',
-                'nip' => $g->nip,
+                'nip' => $this->presentNip($g->nip, (int) $g->id),
                 'jabatan' => $g->jabatan,
             ])
             ->values();
@@ -131,6 +143,38 @@ class MasterDataController extends Controller
         }
 
         return $rows->values()->all();
+    }
+
+    /**
+     * Normalisasi input NIP sebelum validasi: trim dan ubah kosong menjadi null.
+     * Dengan null, rule `nullable` membuat Rule::unique tidak dievaluasi,
+     * sehingga NIP kosong tidak pernah dianggap duplikat.
+     */
+    protected function normalizeNip(Request $request, string $entity): void
+    {
+        if ($entity !== 'guru' || ! $request->has('nip')) {
+            return;
+        }
+
+        $nip = trim((string) $request->input('nip'));
+
+        $request->merge(['nip' => $nip === '' ? null : $nip]);
+    }
+
+    /** Nilai NIP yang disimpan: NIP riil, atau sentinel unik bila kosong. */
+    protected function storedNip(?string $nip, int $id): string
+    {
+        $nip = trim((string) $nip);
+
+        return $nip === '' ? self::NIP_SENTINEL_PREFIX.$id : $nip;
+    }
+
+    /** Kembalikan sentinel internal menjadi string kosong untuk presentasi. */
+    protected function presentNip(?string $nip, int $id): string
+    {
+        $nip = (string) $nip;
+
+        return $nip === self::NIP_SENTINEL_PREFIX.$id ? '' : $nip;
     }
 
     protected function kelasList(): array
@@ -284,7 +328,7 @@ class MasterDataController extends Controller
                     ]);
                     Guru::query()->insert([
                         'id' => $penggunaId,
-                        'nip' => $v['nip'] ?? '',
+                        'nip' => $this->storedNip($v['nip'] ?? null, (int) $penggunaId),
                         'jabatan' => $v['jabatan'] ?? null,
                     ]);
                 })(),
@@ -315,7 +359,7 @@ class MasterDataController extends Controller
                 'guru' => (function () use ($id, $v) {
                     DB::table('pengguna')->where('id', $id)->update(['nama' => $v['nama']]);
                     Guru::query()->where('id', $id)->update([
-                        'nip' => $v['nip'] ?? '',
+                        'nip' => $this->storedNip($v['nip'] ?? null, (int) $id),
                         'jabatan' => $v['jabatan'] ?? null,
                     ]);
                 })(),

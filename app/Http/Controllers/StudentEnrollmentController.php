@@ -79,8 +79,8 @@ class StudentEnrollmentController extends Controller
         $validated = $request->validate([
             'student_id' => [
                 'required',
-                'integer',
-                'exists:siswa,id',
+                'string',
+                'exists:siswa,nisn',
                 Rule::unique('student_enrollments', 'student_id')
                     ->where(fn ($query) => $query->where('academic_year_id', $request->integer('academic_year_id')))
                     ->ignore($ignoreId),
@@ -102,16 +102,16 @@ class StudentEnrollmentController extends Controller
         return $validated;
     }
 
-    protected function syncStudentClass(int $studentId): void
+    protected function syncStudentClass(string $studentNisn): void
     {
         $enrollment = StudentEnrollment::query()
-            ->where('student_id', $studentId)
+            ->where('student_id', $studentNisn)
             ->whereIn('status', ['active', 'promoted'])
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->first();
 
-        DB::table('siswa')->where('id', $studentId)->update([
+        DB::table('siswa')->where('nisn', $studentNisn)->update([
             'kelas_id' => $enrollment?->class_id,
         ]);
     }
@@ -159,12 +159,11 @@ class StudentEnrollmentController extends Controller
     {
         return Siswa::query()
             ->with(['pengguna', 'kelas'])
-            ->orderBy('id')
-            ->get(['id', 'nisn', 'tahun_masuk', 'kelas_id'])
+            ->orderBy('nisn')
+            ->get(['nisn', 'pengguna_id', 'tahun_masuk', 'kelas_id'])
             ->map(fn (Siswa $siswa) => [
-                'id' => $siswa->id,
-                'nama' => $siswa->pengguna?->nama ?? '-',
                 'nisn' => $siswa->nisn,
+                'nama' => $siswa->pengguna?->nama ?? '-',
                 'tahun_masuk' => $siswa->tahun_masuk,
                 'kelas_id' => $siswa->kelas_id,
                 'kelas_nama' => $siswa->kelas?->nama_kelas,

@@ -15,7 +15,7 @@ class StoreLogAksesBatch extends FormRequest
     {
         return [
             'data' => 'required|array',
-            'data.*.rfid_id' => 'required|integer|exists:rfid_card,id',
+            'data.*.uid' => 'required|string|max:50|exists:rfid_card,uid',
             'data.*.lokasi_id' => 'required|integer|exists:lokasi,id',
             'data.*.jenis' => 'required|string|in:masuk,keluar',
             'data.*.waktu_scan' => 'required|string|regex:/^[0-9]+$/',

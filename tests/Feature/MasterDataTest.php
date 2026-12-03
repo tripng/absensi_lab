@@ -138,7 +138,122 @@ it('stores a guru with an empty NIP', function () {
 
     $penggunaId = DB::table('pengguna')->where('nama', 'Guru Tanpa NIP')->value('id');
     $this->assertNotNull($penggunaId);
-    $this->assertDatabaseHas('guru', ['id' => $penggunaId, 'nip' => '']);
+    // Issue #29: NIP kosong disimpan sebagai sentinel unik internal.
+    $this->assertDatabaseHas('guru', ['id' => $penggunaId, 'nip' => "_NO_NIP_{$penggunaId}"]);
+});
+
+it('stores multiple gurus without NIP using unique internal sentinels', function () {
+    $admin = makeMasterAdmin();
+    $namaList = ['Guru Honorer A', 'Guru Honorer B', 'Guru Honorer C'];
+
+    foreach ($namaList as $nama) {
+        $this->actingAs($admin)
+            ->post('/master-data/guru', [
+                'nama' => $nama,
+                'nip' => '',
+                'jabatan' => 'Honorer',
+            ])
+            ->assertRedirect('/master-data/guru')
+            ->assertSessionHasNoErrors();
+    }
+
+    $ids = DB::table('pengguna')->whereIn('nama', $namaList)->orderBy('id')->pluck('id')->all();
+    expect($ids)->toHaveCount(3);
+
+    $nips = DB::table('guru')->whereIn('id', $ids)->orderBy('id')->pluck('nip', 'id');
+    foreach ($ids as $id) {
+        expect($nips[$id])->toBe("_NO_NIP_{$id}");
+    }
+    expect($nips->unique())->toHaveCount(3);
+
+    // Presentasi mengubah sentinel kembali menjadi NIP kosong.
+    $this->actingAs($admin)
+        ->get('/master-data/guru?search=Honorer')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->has('guruList', 3)
+            ->where('guruList.0.nip', '')
+            ->where('guruList.1.nip', '')
+            ->where('guruList.2.nip', ''));
+});
+
+it('updates a guru from a real NIP to an empty one', function () {
+    $admin = makeMasterAdmin();
+    $penggunaId = DB::table('pengguna')->insertGetId([
+        'tipe' => 'guru', 'nama' => 'Guru Menjadi Honorer', 'status_aktif' => 'aktif',
+    ]);
+    Guru::query()->insert([
+        'id' => $penggunaId, 'nip' => '199904042013044009', 'jabatan' => 'PNS',
+    ]);
+
+    $this->actingAs($admin)
+        ->put("/master-data/guru/{$penggunaId}", [
+            'nama' => 'Guru Menjadi Honorer',
+            'nip' => '',
+            'jabatan' => 'Honorer',
+        ])
+        ->assertRedirect('/master-data/guru')
+        ->assertSessionHasNoErrors();
+
+    $this->assertDatabaseHas('guru', ['id' => $penggunaId, 'nip' => "_NO_NIP_{$penggunaId}"]);
+
+    $this->actingAs($admin)
+        ->get('/master-data/guru?search=Menjadi')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->has('guruList', 1)
+            ->where('guruList.0.nip', ''));
+});
+
+it('updates a guru from an empty NIP to a real one', function () {
+    $admin = makeMasterAdmin();
+    $penggunaId = DB::table('pengguna')->insertGetId([
+        'tipe' => 'guru', 'nama' => 'Guru Baru Ber-NIP', 'status_aktif' => 'aktif',
+    ]);
+    Guru::query()->insert([
+        'id' => $penggunaId, 'nip' => "_NO_NIP_{$penggunaId}", 'jabatan' => 'Honorer',
+    ]);
+
+    $this->actingAs($admin)
+        ->put("/master-data/guru/{$penggunaId}", [
+            'nama' => 'Guru Baru Ber-NIP',
+            'nip' => '199905052014055010',
+            'jabatan' => 'PNS',
+        ])
+        ->assertRedirect('/master-data/guru')
+        ->assertSessionHasNoErrors();
+
+    $this->assertDatabaseHas('guru', ['id' => $penggunaId, 'nip' => '199905052014055010']);
+
+    $this->actingAs($admin)
+        ->get('/master-data/guru?search=19990505')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->has('guruList', 1)
+            ->where('guruList.0.nip', '199905052014055010'));
+});
+
+it('excludes internal NIP sentinels from guru search', function () {
+    $admin = makeMasterAdmin();
+    $penggunaId = DB::table('pengguna')->insertGetId([
+        'tipe' => 'guru', 'nama' => 'Guru Sentinel Tersembunyi', 'status_aktif' => 'aktif',
+    ]);
+    Guru::query()->insert(['id' => $penggunaId, 'nip' => "_NO_NIP_{$penggunaId}"]);
+
+    // Kata kunci sentinel tidak boleh mencocokkan data apa pun.
+    $this->actingAs($admin)
+        ->get('/master-data/guru?search=_NO_NIP_')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page->has('guruList', 0));
+
+    // NIP kosong tetap dapat ditemukan lewat nama.
+    $this->actingAs($admin)
+        ->get('/master-data/guru?search=Tersembunyi')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->has('guruList', 1)
+            ->where('guruList.0.nama', 'Guru Sentinel Tersembunyi')
+            ->where('guruList.0.nip', ''));
 });
 
 it('filters guru list by nama or nip via search query', function () {
