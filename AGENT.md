@@ -4,6 +4,10 @@ Project: **absensi_lab** — Laravel 12 + Inertia.js (React 18) + Vite + Tailwin
 Database: **MySQL** `absensi_lab` di `127.0.0.1:3306`, user `absensi`.
 PHP 8.5 / Node (npm). DB koneksi di `.env` (jangan commit).
 
+## Fitur
+
+- **Halaman `/absensi`**: Grid kalendar bulanan dengan statistik absensi harian dan detail panel. Klik hari untuk fokus, klik lagi untuk membuka pop-up detail lengkap (siswa masuk/keluar + jadwal lab).
+
 ## Perintah penting
 
 ### Backend (PHP / Laravel)
