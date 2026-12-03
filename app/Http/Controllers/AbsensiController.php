@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\JadwalAjaran;
 use App\Models\JadwalPinjaman;
 use Carbon\Carbon;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Inertia\Inertia;
@@ -294,6 +295,165 @@ class AbsensiController extends Controller
                 'recurring' => $recurring,
                 'pinjaman' => $pinjaman,
             ],
+        ]);
+    }
+
+    /**
+     * Detail absensi + jadwal lab untuk satu tanggal (JSON).
+     *
+     * Dipakai modal klik-kedua di grid kalender /absensi (issue #34).
+     */
+    public function dayDetail(Request $request)
+    {
+        $date = $request->query('date'); // format YYYY-MM-DD
+        if (! $date || ! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            return response()->json(['error' => 'Invalid date format'], 400);
+        }
+
+        $db = DB::connection('mysql');
+
+        // Parse tanggal untuk mendapatkan unix timestamp range (awal hari - akhir hari)
+        $startOfDay = strtotime($date.' 00:00:00');
+        $endOfDay = strtotime($date.' 23:59:59');
+
+        // Fetch log_akses untuk tanggal ini, join dengan rfid_card, v_scan_lookup, lokasi
+        // Filter: waktu_scan (unix epoch as text) dalam range hari ini
+        $logs = $db->table('log_akses as la')
+            ->select([
+                'la.id',
+                'la.uid',
+                'la.lokasi_id',
+                'la.jenis',
+                'la.waktu_scan',
+                'la.status',
+                'la.keterangan',
+                'v.tipe',
+                'v.nama',
+                'v.foto_path',
+                'v.nisn',
+                'v.nip',
+                'v.nama_kelas',
+                'v.tingkat',
+                'l.nama_lokasi',
+            ])
+            ->join('rfid_card as r', 'r.uid', '=', 'la.uid')
+            ->join('v_scan_lookup as v', 'v.uid', '=', 'r.uid')
+            ->join('lokasi as l', 'l.id', '=', 'la.lokasi_id')
+            ->where('v.tipe', 'siswa') // hanya siswa, bukan tamu
+            ->where('la.waktu_scan', 'REGEXP', '^[0-9]+$')
+            ->whereRaw('CAST(la.waktu_scan AS UNSIGNED) >= ?', [$startOfDay])
+            ->whereRaw('CAST(la.waktu_scan AS UNSIGNED) <= ?', [$endOfDay])
+            ->orderByRaw('CAST(la.waktu_scan AS UNSIGNED) ASC')
+            ->get();
+
+        // Pisahkan masuk dan keluar
+        $masuk = [];
+        $keluar = [];
+        foreach ($logs as $row) {
+            $ts = $row->waktu_scan ? (int) $row->waktu_scan : null;
+            $moment = $ts ? Carbon::createFromTimestamp($ts, 'Asia/Jakarta') : null;
+
+            $entry = [
+                'id' => $row->id,
+                'uid' => $row->uid,
+                'nama' => $row->nama ?? 'Tanpa Nama',
+                'nisn' => $row->nisn ?? '',
+                'kelas' => $row->nama_kelas ?? 'Siswa',
+                'tingkat' => $row->tingkat ?? null,
+                'waktu_scan' => $moment ? $moment->format('H:i:s') : '-',
+                'waktu_label' => $moment ? $moment->format('H:i') : '-',
+                'jenis' => $row->jenis,
+                'status' => $row->status,
+                'lokasi' => $row->nama_lokasi ?? '-',
+                'foto_path' => $this->resolvePhoto($row),
+            ];
+
+            if ($row->jenis === 'masuk') {
+                $masuk[] = $entry;
+            } else {
+                $keluar[] = $entry;
+            }
+        }
+
+        // Fetch jadwal lab untuk hari ini
+        // Jadwal berulang: cocokkan hari (Senin-Minggu dari $date)
+        $hariName = strtolower(date('l', strtotime($date))); // English day name
+        $hariMap = [
+            'monday' => 'senin',
+            'tuesday' => 'selasa',
+            'wednesday' => 'rabu',
+            'thursday' => 'kamis',
+            'friday' => 'jumat',
+            'saturday' => 'sabtu',
+            'sunday' => 'minggu',
+        ];
+        $hari = $hariMap[$hariName] ?? null;
+
+        $recurring = [];
+        if ($hari) {
+            $recurring = JadwalAjaran::query()
+                ->with([
+                    'kelas:id,nama_kelas',
+                    'mapel:id,nama_mapel,kode_mapel',
+                    'guru.pengguna',
+                    'ruangAjaran.labkom.lokasi',
+                ])
+                ->where('hari', $hari)
+                ->orderBy('jam_mulai')
+                ->get()
+                ->map(fn (JadwalAjaran $j) => [
+                    'id' => $j->id,
+                    'type' => 'recurring',
+                    'tipe_label' => 'Berulang',
+                    'jam_mulai' => $j->jam_mulai?->format('H:i'),
+                    'jam_selesai' => $j->jam_selesai?->format('H:i'),
+                    'kelas' => $j->kelas?->nama_kelas,
+                    'mapel' => $j->mapel?->nama_mapel,
+                    'kode_mapel' => $j->mapel?->kode_mapel,
+                    'pj' => $j->guru?->pengguna?->nama,
+                    'ruangan' => $j->ruangAjaran?->nama_ruangan
+                        ?? $j->ruangAjaran?->labkom?->lokasi?->nama_lokasi,
+                    'jumlah_siswa' => $j->jumlah_siswa,
+                    'keterangan' => $j->keterangan,
+                ])
+                ->all();
+        }
+
+        // Jadwal pinjaman: cocokkan tanggal
+        $pinjaman = JadwalPinjaman::query()
+            ->with([
+                'kelas:id,nama_kelas',
+                'mapel:id,nama_mapel,kode_mapel',
+                'peminjam',
+                'ruangAjaran.labkom.lokasi',
+            ])
+            ->whereDate('tanggal', $date)
+            ->orderBy('jam_mulai')
+            ->get()
+            ->map(fn (JadwalPinjaman $p) => [
+                'id' => $p->id,
+                'type' => 'one-time',
+                'tipe_label' => 'Pinjaman',
+                'jam_mulai' => $p->jam_mulai?->format('H:i'),
+                'jam_selesai' => $p->jam_selesai?->format('H:i'),
+                'kelas' => $p->kelas?->nama_kelas,
+                'mapel' => $p->mapel?->nama_mapel,
+                'kode_mapel' => $p->mapel?->kode_mapel,
+                'pj' => $p->peminjam?->name,
+                'ruangan' => $p->ruangAjaran?->nama_ruangan
+                    ?? $p->ruangAjaran?->labkom?->lokasi?->nama_lokasi,
+                'jumlah_siswa' => $p->jumlah_siswa,
+                'keterangan' => $p->keterangan,
+            ])
+            ->all();
+
+        $schedules = array_merge($recurring, $pinjaman);
+
+        return response()->json([
+            'date' => $date,
+            'masuk' => $masuk,
+            'keluar' => $keluar,
+            'schedules' => $schedules,
         ]);
     }
 }
