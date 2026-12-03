@@ -1,5 +1,6 @@
 import { useState, useMemo, useCallback } from 'react';
 import Mso from './Mso';
+import DayDetailModal from './DayDetailModal';
 import { dayHeaders, monthLabels, generateCalendarDays } from './calendarUtils';
 
 // 2 status utama dari backend: masuk & keluar.
@@ -104,6 +105,9 @@ export default function CalendarGrid({ logAkses = [], schedules = null }) {
   const [selectedDay, setSelectedDay] = useState(today.getDate());
   // Nilai input date (format YYYY-MM-DD) — kosong berarti tidak ada pilihan kustom.
   const [customDate, setCustomDate] = useState('');
+  // State modal detail hari (klik kedua pada hari yang sudah selected).
+  const [showModal, setShowModal] = useState(false);
+  const [modalData, setModalData] = useState(null);
 
   // Regenerasi hari kalendar ketika bulan/tahun/selectedDay/logAkses/schedules berubah.
   const days = useMemo(
@@ -160,10 +164,37 @@ export default function CalendarGrid({ logAkses = [], schedules = null }) {
   };
 
   // Semua hari aktif (termasuk Sab/Minggu) bisa dipilih; hanya spillover yang disabled.
+  // Klik pertama: set selectedDay (behavior lama). Klik kedua pada hari yang sudah
+  // selected: fetch /absensi/day-detail?date=YYYY-MM-DD dan buka modal.
   const handleSelectDay = useCallback((day) => {
     if (day.status === 'spillover') return;
+
+    // Klik kedua pada hari yang sudah selected: buka modal detail hari.
+    if (day.status === 'selected') {
+      const mm = String(monthIndex + 1).padStart(2, '0');
+      const dd = String(day.day).padStart(2, '0');
+      const dateStr = `${year}-${mm}-${dd}`;
+
+      fetch(`/absensi/day-detail?date=${dateStr}`)
+        .then((res) => {
+          if (!res.ok) throw new Error('Failed to fetch day detail');
+          return res.json();
+        })
+        .then((data) => {
+          setModalData(data);
+          setShowModal(true);
+        })
+        .catch((err) => {
+          console.error('Error fetching day detail:', err);
+          alert('Gagal memuat detail hari. Silakan coba lagi.');
+        });
+
+      return;
+    }
+
+    // Klik pertama: set selected (behavior lama)
     setSelectedDay(day.day);
-  }, []);
+  }, [monthIndex, year]);
 
   return (
     <div className="xl:col-span-8 bg-surface-container-lowest rounded-xl shadow-sm p-space-lg flex flex-col gap-space-md">
@@ -330,6 +361,13 @@ export default function CalendarGrid({ logAkses = [], schedules = null }) {
           <span>Diperbarui otomatis tiap 60 detik</span>
         </div>
       </div>
+
+      {/* Modal Detail Hari */}
+      <DayDetailModal
+        show={showModal}
+        onClose={() => setShowModal(false)}
+        data={modalData}
+      />
     </div>
   );
 }
